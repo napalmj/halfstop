@@ -16,7 +16,7 @@ import Darwin
 @MainActor
 enum CommandLineTool {
     enum Command: String, CaseIterable {
-        case info, get, set, auto, straighten, undo, redo, render, help
+        case info, get, set, masks, auto, straighten, undo, redo, render, help
     }
 
     /// Whether the arguments ask for the command line tool rather than the app.
@@ -59,6 +59,14 @@ enum CommandLineTool {
         var output: String?
         var size = CommandLineTool.defaultRenderSize
         var force = false
+        /// `masks`: what to do with the photo's masks; nil lists them.
+        var maskChange: MaskChange?
+    }
+
+    /// `halfstop masks --add/--replace <file> / --clear`. Masks come from a JSON file in the
+    /// sidecar's own mask format, read and checked once while parsing.
+    enum MaskChange: Equatable {
+        case add([Mask]), replace([Mask]), clear
     }
 
     nonisolated static let defaultRenderSize = 1024
@@ -106,7 +114,7 @@ enum CommandLineTool {
                     ? (String(a[..<a.firstIndex(of: "=")!]), String(a[a.index(after: a.firstIndex(of: "=")!)...]))
                     : (a, nil)
                 switch (command, name) {
-                case (.set, "--label"):
+                case (.set, "--label"), (.masks, "--label"):
                     guard let v = inline ?? value(name) else { return .usage("--label needs a text, like --label \"Warmer\".", json: json) }
                     o.label = v
                 case (.render, "-o"), (.render, "--output"):
@@ -119,6 +127,16 @@ enum CommandLineTool {
                     o.size = n
                 case (.render, "--force"):
                     o.force = true
+                case (.masks, "--add"), (.masks, "--replace"):
+                    guard o.maskChange == nil else { return .usage("Give one of --add, --replace or --clear.", json: json) }
+                    guard let v = inline ?? value(name) else { return .usage("\(name) needs a JSON file of masks. Run halfstop help masks.", json: json) }
+                    switch MaskFile.load(v) {
+                    case .success(let list): o.maskChange = name == "--add" ? .add(list) : .replace(list)
+                    case .failure(let e): return .usage(e.message, json: json)
+                    }
+                case (.masks, "--clear"):
+                    guard o.maskChange == nil else { return .usage("Give one of --add, --replace or --clear.", json: json) }
+                    o.maskChange = .clear
                 default:
                     return .usage("\(command.rawValue) doesn't take \(name). Run halfstop help \(command.rawValue).", json: json)
                 }
@@ -307,6 +325,7 @@ extension CommandLineTool {
                 case .info: return .success(try info(url, withAnalysis: true))
                 case .get: return .success(try info(url, withAnalysis: false))
                 case .set: return .success(try set(url))
+                case .masks: return .success(try masks(url))
                 case .auto: return .success(try auto(url))
                 case .straighten: return .success(try straighten(url))
                 case .undo: return .success(try step(url, by: -1))
@@ -471,6 +490,39 @@ extension CommandLineTool {
             var r = changeReport(done.before.adjustments, done.after.adjustments, label: label, extra: extra)
             if let note { r.lines.append(note) }
             return r
+        }
+
+        /// Lists the photo's masks, or adds, replaces or removes them as one history step.
+        func masks(_ url: URL) throws -> Report {
+            guard let change = options.maskChange else {
+                let s = try read(url)
+                return Report(json: ["masks": MaskFile.json(s.adjustments.masks)],
+                              lines: s.adjustments.masks.isEmpty ? ["no masks"] : s.adjustments.masks.enumerated().map { MaskFile.describe($1, number: $0 + 1) })
+            }
+            let label = options.label.map(EditFields.cleanLabel) ?? (change == .clear ? "Remove masks" : "Masks")
+            var limited = false
+            let done = try edit(url, label: label) { a in
+                var next = a
+                switch change {
+                case .add(let list): next.masks += MaskFile.fresh(list)
+                case .replace(let list): next.masks = MaskFile.fresh(list)
+                case .clear: next.masks = []
+                }
+                if next.masks.count > EditLimits.masks { next.masks = Array(next.masks.prefix(EditLimits.masks)); limited = true }
+                return next
+            }
+            var lines: [String]
+            var json: [String: JSONValue]
+            if let done {
+                let n = done.after.adjustments.masks.count
+                lines = ["\(n) mask\(n == 1 ? "" : "s") now (one step “\(label)”)"]
+                json = ["changed": true, "label": .string(label), "masks": MaskFile.json(done.after.adjustments.masks)]
+            } else {
+                lines = ["no change: the masks are already like that"]
+                json = ["changed": false]
+            }
+            if limited { lines.append("kept the first \(EditLimits.masks) masks") }
+            return Report(json: json, lines: lines)
         }
 
         mutating func auto(_ url: URL) throws -> Report {

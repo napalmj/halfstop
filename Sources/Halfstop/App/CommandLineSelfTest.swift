@@ -115,6 +115,44 @@ extension LibraryTest {
         check("cli: JSON output is stable", batch?["command"] == "set" && batch?["ok"] == false
               && results.first?["values"]?["exposure"] == .double(0.2) && results.first?["changes"]?["exposure"]?["to"] == .double(0.2), "")
 
+        // masks: list, add, replace, clear, strict file checking
+        let maskFile = dir.appendingPathComponent("light.json")
+        try? Data("""
+            [{"kind":"radial","name":"Face light","center":{"x":0.4,"y":0.3},"radiusX":0.1,"radiusY":0.15,"feather":0.8,
+              "local":{"exposure":0.3,"temperature":500}},
+             {"kind":"linear","name":"Sky","start":{"x":0.5,"y":0},"end":{"x":0.5,"y":0.4},"local":{"highlights":-30}}]
+            """.utf8).write(to: maskFile)
+        let cSteps = sidecar(c).history.count
+        let addMasks = run(["masks", "c.jpg", "--add", maskFile.path, "--label", "Light"])
+        s = sidecar(c)
+        check("cli: masks --add is one labelled step, clamped", addMasks.code == 0 && s.adjustments.masks.count == 2
+              && s.history.count == cSteps + 1 && s.currentStep?.label == "Light" && s.adjustments.exposure == 0.2
+              && s.adjustments.masks[0].kind == .radial && s.adjustments.masks[0].center == NormPoint(x: 0.4, y: 0.3)
+              && s.adjustments.masks[0].local.exposure == 0.3 && s.adjustments.masks[0].local.temperature == 100
+              && s.adjustments.masks[1].kind == .linear && s.adjustments.masks[1].local.highlights == -30, addMasks.out + addMasks.err)
+        _ = run(["masks", "c.jpg", "--add", maskFile.path])
+        s = sidecar(c)
+        check("cli: masks added twice get their own ids", s.adjustments.masks.count == 4 && Set(s.adjustments.masks.map(\.id)).count == 4, "")
+        let (listCode, listed) = json(["masks", "c.jpg"])
+        check("cli: masks lists them", listCode == 0 && listed?["results"]?.arrayValue?.first?["masks"]?.arrayValue?.count == 4
+              && sidecar(c).history.count == cSteps + 2, "")
+        _ = run(["masks", "c.jpg", "--replace", maskFile.path])
+        check("cli: masks --replace", sidecar(c).adjustments.masks.count == 2, "\(sidecar(c).adjustments.masks.count)")
+        let badMaskFiles = [#"{"kind":"radial","centre":{"x":0.5,"y":0.5}}"#, #"{"kind":"blob"}"#, #"{"kind":"radial","local":{"expo":1}}"#,
+                            #"{"kind":"radial","local":{"exposure":"1"}}"#, #"[1]"#, "not json"]
+        let badMaskCodes = badMaskFiles.enumerated().map { i, text -> Int32 in
+            let f = dir.appendingPathComponent("bad\(i).json")
+            try? Data(text.utf8).write(to: f)
+            return run(["masks", "c.jpg", "--add", f.path]).code
+        }
+        check("cli: bad mask files refused (exit 2), nothing changed", badMaskCodes.allSatisfy { $0 == 2 }
+              && sidecar(c).adjustments.masks.count == 2 && run(["masks", "c.jpg", "--add", maskFile.path, "--clear"]).code == 2, "\(badMaskCodes)")
+        _ = run(["masks", "c.jpg", "--clear"])
+        s = sidecar(c)
+        check("cli: masks --clear, undo brings them back", s.adjustments.masks.isEmpty && s.currentStep?.label == "Remove masks"
+              && run(["undo", "c.jpg"]).code == 0 && sidecar(c).adjustments.masks.count == 2, "")
+        _ = run(["redo", "c.jpg"])
+
         // get / info
         let (getCode, got) = json(["get", "b.jpg"])
         check("cli: get", getCode == 0 && got?["results"]?.arrayValue?.first?["values"]?["exposure"] == .double(0.2)

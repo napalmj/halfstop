@@ -17,6 +17,10 @@ All notable changes to Halfstop are listed here. The format follows
   drags low-key, high-key or night photos toward middle gray.
 
 ### Added
+- `halfstop masks` lists a photo's masks, or adds (`--add`), replaces (`--replace`) or removes
+  (`--clear`) them from a JSON file in Halfstop's own mask format: radial, linear, subject and sky
+  masks with their own light and color sliders. Each change is one undoable step. Unknown fields are
+  refused and values are clamped like the sliders. `halfstop help masks` describes every field.
 - Auto and presets for many photos at once: select photos in the library, then right-click ▸
   Auto, Auto Tone, Auto White Balance or Apply Preset, or press ⇧⌘A for Auto. Each photo gets its
   own undoable step; the top bar shows progress and can stop the run.

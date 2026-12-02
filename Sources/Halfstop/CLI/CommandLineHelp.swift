@@ -24,6 +24,9 @@ enum CommandLineHelp {
           get <photo>...                   current slider values and history position
           set <photo>... name=value...     change sliders (absolute: exposure=0.5, relative:
                                            exposure+=0.3, contrast-=10) as one undoable step
+          masks <photo>... [--add|--replace FILE | --clear]
+                                           list masks, or add/replace them from a JSON file (local
+                                           light: radial, linear, subject, sky) as one undoable step
           auto <photo>...                  ✦ Auto (white balance, tone, whites/blacks, vibrance)
           straighten <photo>...            level a tilted horizon; does nothing if none is found
           undo <photo>... / redo <photo>...  step back or forward in the photo's edit history
@@ -40,15 +43,15 @@ enum CommandLineHelp {
             .history.json. Photo files are never changed, renamed or moved.
           - Every change is one step in the photo's history, so it can be undone here (halfstop undo)
             or in the app (⌘Z). The app shows changes made from the command line straight away.
-          - Masks, crop, tone curves, HSL, hue curves, color grading, removed spots and the lens
-            profile and fringing switches can't be changed from the command line.
+          - Crop, tone curves, HSL, hue curves, color grading, removed spots and the lens profile
+            and fringing switches can't be changed from the command line.
           - Many photos per command, and shell patterns (*.jpg) work. A photo that fails is
             reported and the others are still done.
           - Exit status: 0 all done, 1 at least one photo failed, 2 bad usage (nothing done).
           - It reads and writes only local files and never connects to a network.
 
-        For an AI agent: start with `halfstop info <photo>`, make changes with `halfstop set` or
-        `halfstop auto`, then `halfstop render <photo> -o /tmp/preview.jpg` and look at the JPEG.
+        For an AI agent: start with `halfstop info <photo>`, make changes with `halfstop set`,
+        `halfstop auto` or `halfstop masks` (local light), then `halfstop render <photo> -o /tmp/preview.jpg` and look at the JPEG.
         Use --json to parse results. Undo with `halfstop undo <photo>`.
         """
     }
@@ -123,6 +126,43 @@ enum CommandLineHelp {
 
             Example:
               halfstop straighten beach.jpg
+            """
+        case .masks:
+            return """
+            halfstop masks <photo>... [--json]
+            halfstop masks <photo>... --add FILE | --replace FILE | --clear [--label TEXT] [--json]
+
+            Local adjustments: light or color that applies to part of the photo. Without options it
+            lists each photo's masks (--json gives them in the format below). --add appends the
+            masks in FILE, --replace swaps all of the photo's masks for them, --clear removes them
+            all. Each is ONE undoable history step (default label "Masks" or "Remove masks").
+
+            FILE is JSON: one mask object or an array of them, the same format Halfstop saves.
+            Coordinates are 0-1 of the whole photo before cropping, top-left origin (so not the
+            face boxes from `info`, which are of the photo as cropped, unless it isn't cropped).
+              kind      radial | linear | subject | sky (required)
+              name      shown in the app's mask list
+              invert    true applies it everywhere except the shape or subject
+              enabled   false keeps it but switches it off
+              radial:   center {x,y}, radiusX, radiusY (fractions of width and height), feather 0-1
+              linear:   start {x,y} (fully applied) to end {x,y} (fades out)
+              subject:  subjects [1,2...] picks detected people (1-based); leave it out for all
+              subject, sky: grow -100 to 100 (expand or shrink the edge), softness 0-100
+              local     {exposure, contrast, highlights, shadows, whites, blacks, temperature,
+                        tint, vibrance, saturation, texture, clarity, dehaze}: same ranges as the
+                        global sliders (exposure in EV), clamped; missing ones are 0
+            Unknown fields are refused, so a typo can't silently do nothing.
+
+            Example FILE (a warm light on a face, darker sky):
+              [{"kind":"radial","name":"Face light","center":{"x":0.42,"y":0.3},
+                "radiusX":0.12,"radiusY":0.16,"feather":0.8,"local":{"exposure":0.25,"temperature":8}},
+               {"kind":"linear","name":"Sky","start":{"x":0.5,"y":0},"end":{"x":0.5,"y":0.35},
+                "local":{"exposure":-0.3,"highlights":-30}}]
+
+            Examples:
+              halfstop masks IMG_0042.jpg
+              halfstop masks IMG_0042.jpg --add light.json --label "Face light"
+              halfstop masks IMG_0042.jpg --clear
             """
         case .undo, .redo:
             return """

@@ -236,6 +236,7 @@ Halfstop.app, run the line again. To remove the tool, delete `~/.local/bin/halfs
 | `halfstop info <photo>…` | Size, RAW or not, rating, slider values, history, and an analysis: brightness percentiles, mean color, scene type, faces, horizon, and the angle Auto straighten would set |
 | `halfstop get <photo>…` | The current slider values and where the photo is in its history |
 | `halfstop set <photo>… name=value…` | Changes sliders: `exposure=0.5` sets a value, `exposure+=0.3` and `contrast-=10` change it. Optional `--label "Warmer"` names the step |
+| `halfstop masks <photo>…` | Lists masks; `--add` or `--replace <file.json>` sets local light and color (radial, linear, subject, sky), `--clear` removes them |
 | `halfstop auto <photo>…` | ✦ Auto, exactly as in the app (including Learn from my edits, if it's on) |
 | `halfstop straighten <photo>…` | Auto straighten. Prints "No horizon found" and changes nothing if there's no clear horizon |
 | `halfstop undo <photo>…`, `halfstop redo <photo>…` | One step back or forward in the photo's history |
@@ -245,8 +246,14 @@ Halfstop.app, run the line again. To remove the tool, delete `~/.local/bin/halfs
 The sliders are `temperature`, `tint`, `exposure` (in EV, -5 to 5), `contrast`, `highlights`,
 `shadows`, `whites`, `blacks`, `vibrance`, `saturation`, `vignette` (each -100 to 100),
 `sharpening` and `noise_reduction` (0 to 100). Values outside the range are clamped, and the tool
-says so. Masks, crop, tone curves, HSL and hue curves, color grading, removed spots and the lens
+says so. Crop, tone curves, HSL and hue curves, color grading, removed spots and the lens
 profile and fringing switches can't be changed from the command line.
+
+`halfstop masks <photo>` lists a photo's masks. `--add <file.json>` adds masks from a file,
+`--replace <file.json>` swaps all of them, and `--clear` removes them, each as one undoable step.
+The file uses the same format Halfstop saves: radial, linear, subject and sky masks with their own
+light and color sliders, so an agent can light faces, darken a sky or warm a background.
+`halfstop help masks` describes every field.
 
 Several photos at once work, shell patterns too (`halfstop auto trip/*.jpg`). If one photo can't be
 done (not found, not a photo), the tool says why and carries on with the rest. Add `--json` for
