@@ -73,6 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.appearance = NSAppearance(named: .darkAqua)
         NSApp.activate(ignoringOtherApps: true)
+        MainActor.assumeIsolated { Updater.shared.start() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -153,6 +154,7 @@ struct ContentView: View {
         .sheet(isPresented: $store.showImport) { ImportSheet() }
         .sheet(isPresented: $store.showSavePreset) { SavePresetSheet() }
         .sheet(isPresented: $store.showSelectivePaste) { SelectivePasteSheet() }
+        .sheet(isPresented: Binding(get: { Updater.shared.showSheet }, set: { Updater.shared.showSheet = $0 })) { UpdateSheet() }
         .alert(TrashText.title(store.trashRequest),
                isPresented: Binding(get: { store.trashRequest != nil }, set: { if !$0 { store.trashRequest = nil } }),
                presenting: store.trashRequest) { request in
@@ -397,6 +399,12 @@ struct HalfstopCommands: Commands {
     }
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("Check for Updates…") {
+                Updater.shared.showSheet = true
+                Task { await Updater.shared.check() }
+            }
+        }
         CommandGroup(replacing: .help) {
             Button("Halfstop Help") { openWindow(id: "help") }
                 .keyboardShortcut("?", modifiers: .command)

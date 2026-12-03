@@ -8,7 +8,7 @@ Image / Metal pipeline.
 
 | Folder | Contents |
 | --- | --- |
-| `App/` | The executable's entry point (`HalfstopMain`: the `halfstop` commands or the app) and the app with its menu commands (`HalfstopApp.swift`), the in-app Help window (`HelpView.swift`), the Settings window (`SettingsView.swift`), and the headless test modes: `SelfTest.swift` (`--selftest`, `--make-samples`, `--snapshot`), `CommandLineSelfTest.swift` (the command-line tool and keeping the app in step) and `Bench.swift` (`--bench`, preview frames and auto adjustments) |
+| `App/` | The executable's entry point (`HalfstopMain`: the `halfstop` commands or the app) and the app with its menu commands (`HalfstopApp.swift`), the in-app Help window (`HelpView.swift`), the Settings window (`SettingsView.swift`), in-app updates (`Updater.swift`: the build stamp `scripts/bundle.sh` writes into Info.plist, checking the source checkout for new commits, building, the kept builds, and swapping the app in place by a small script that waits for the quit; `UpdateViews.swift`: the top-bar chip, the update sheet and Settings ▸ Versions), and the headless test modes: `SelfTest.swift` (`--selftest`, `--make-samples`, `--snapshot`), `CommandLineSelfTest.swift` (the command-line tool and keeping the app in step) and `Bench.swift` (`--bench`, preview frames and auto adjustments) |
 | `Model/` | Plain data types: `Adjustments` (every slider, curve, HSL value, crop and mask), `Photo` (per-photo sidecar, flags, ratings, history steps, supported file extensions), `SidecarFiles` (reading and writing sidecars), `SidecarSync` (the per-folder sidecar lock, file revisions, changes made outside the app, the merge rule and keeping fields from newer versions), `Catalog` (the library index, folder watching) and `HistoryLabel` (names edit history steps) |
 | `Library/` | `LibraryStore` (the central observable state: selection, filters, edits, saving, undo, trash), the import scan and options (`Importer.swift`, `ImportSheet.swift`), the sidebar, and the library grid and export UI |
 | `Editor/` | The editing screen: `EditorView` and the preview area, `AdjustPanel` (sliders and mask controls), `PreviewRenderer` (Metal preview view), `CropOverlay` and `HistoryPanel` |
@@ -68,8 +68,9 @@ There is no XCTest target. The app checks itself:
 build/Halfstop.app/Contents/MacOS/Halfstop --selftest /tmp/halfstop-test
 ```
 
-`--selftest` runs pipeline assertions (`SelfTest.run`) and library tests (`LibraryTest`, including
-`commandLineChecks` and `syncChecks`) and prints `EVERYTHING PASSED` with exit code 0 on success.
+`--selftest` runs pipeline assertions (`SelfTest.run`), the update checks (`UpdaterTest`: the build
+stamp, the change list from a scratch git repository, the kept builds) and library tests
+(`LibraryTest`, including `commandLineChecks` and `syncChecks`) and prints `EVERYTHING PASSED` with exit code 0 on success.
 When you change the develop pipeline or the library model, add a case there. `--bench` measures
 per-frame cost and is useful for performance work. To try the command-line tool without touching
 your photos, run it on copies of `--make-samples` output.

@@ -73,6 +73,12 @@ open build/Halfstop.app
 
 To keep it, drag `build/Halfstop.app` into `/Applications`.
 
+After that, Halfstop updates itself from the folder you built it in. When the branch you built has
+new commits, an **Update ready** chip appears in the top bar: **Update and Restart** pulls them
+(fast-forward only, so your own commits and changes are never merged or lost), rebuilds, and
+restarts into the new version. **Settings ▸ Versions** shows which commit you're running, rebuilds
+on demand, and keeps your last five builds so you can roll back without building.
+
 The app is ad-hoc signed, not notarized. An app you build yourself opens normally. If you copy the
 `.app` to another Mac and macOS refuses to open it, right-click it, choose **Open**, then confirm.
 

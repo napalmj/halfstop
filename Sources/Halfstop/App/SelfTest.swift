@@ -28,7 +28,9 @@ enum SelfTest {
             try? FileManager.default.removeItem(at: ThumbnailDiskCache.directory)
             // Vision's output isn't part of the test: faces and horizons come from the test hook.
             AutoVision.shared.visionEnabled = false
-            let pipelineOK = run(dir: dir)
+            let developOK = run(dir: dir)
+            let updaterOK = UpdaterTest.run(dir: dir.appendingPathComponent("updater"))
+            let pipelineOK = developOK && updaterOK
             var libraryOK = false
             var done = false
             Task { @MainActor in

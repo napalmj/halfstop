@@ -27,6 +27,11 @@ All notable changes to Halfstop are listed here. The format follows
   drags low-key, high-key or night photos toward middle gray.
 
 ### Added
+- In-app updates. Halfstop records the commit and source folder it was built from, checks that
+  folder's branch for new commits, and shows **Update ready** in the top bar: one click pulls
+  (fast-forward only), rebuilds, checks the build starts, and restarts into it. **Settings ▸
+  Versions** shows the running commit, rebuilds on demand, and keeps the last five builds for
+  rolling back without building. **Halfstop ▸ Check for Updates…** opens the same sheet.
 - Virtual copies: **Photo ▸ Duplicate** (⌘D, also in the library's right-click menu) makes another
   version of a photo with its own edits, rating, flag, history and snapshots, reading the same file,
   so no disk space goes to pixels. **Duplicate Without Edits** (⌥⌘D) starts it from the unedited photo.

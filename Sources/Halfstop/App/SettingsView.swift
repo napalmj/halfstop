@@ -16,6 +16,7 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             CommandLineSection()
+            VersionsSection()
         }
         .formStyle(.grouped)
         .frame(width: 480)

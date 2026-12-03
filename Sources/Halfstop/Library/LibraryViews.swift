@@ -401,6 +401,7 @@ struct TopBar: View {
                 ModeSwitch()
             }
             Spacer()
+            UpdateChip()
             if store.hasLibrary {
                 if store.mode == .library, let target = store.targetCollection {
                     Button { store.addSelectionToTarget() } label: {

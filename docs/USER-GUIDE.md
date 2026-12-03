@@ -369,12 +369,32 @@ Photos…** move photos and their edits to the macOS Trash after asking. Halfsto
 itself. To restore a photo, use Finder's **Put Back**, and put back the matching `.json` file from
 the `.halfstop` folder too if you want to keep its edits.
 
+## Updating Halfstop
+
+Halfstop updates itself from the source folder it was built in (with `scripts/bundle.sh`). It
+checks that folder's branch for new commits when it opens and every 30 minutes, and shows an
+**Update ready** chip in the top bar when there are some. Click it to see the changes, then
+**Update and Restart**: Halfstop gets the new commits (only if they follow on from yours: your own
+commits and uncommitted changes are never merged or thrown away), builds in the background while
+you keep working, checks that the new build starts, and restarts into it. Your edits are saved
+first, as with any quit. **Later** hides the chip until something newer arrives.
+
+If the build fails, you stay on the version you have, and the sheet shows the error with
+**Copy Error**.
+
+**Settings ▸ Versions** (⌘,) shows the commit you're running (and whether it had uncommitted
+changes), where updates come from, a switch for checking automatically, **Check Now**, and
+**Rebuild and Restart**, which builds what's in the folder even when there's nothing new. Under
+**Recent builds**, the last five builds you ran are kept: **Roll Back** restarts Halfstop in one of
+them straight away, without building. **Halfstop ▸ Check for Updates…** opens the same sheet.
+
 ## Where Halfstop keeps things
 
 - Edits, ratings and flags: `<photo folder>/.halfstop/<filename>.json`; edit history: `<filename>.history.json` next to it
 - Virtual copies: `<filename>.copy2.json` (and `.copy2.history.json`), one pair per copy, next to the photo's own. Deleting one removes that copy
 - Library index (folders, collections, what ✦ Auto learned from your edits): `~/Library/Application Support/Halfstop/catalog.json`
 - Presets: `~/Library/Application Support/Halfstop/presets.json`
+- Builds kept for rolling back: `~/Library/Application Support/Halfstop/Builds/`
 
 To back up your work, include the hidden `.halfstop` folders with your photos, and the `Halfstop` folder in
 Application Support. To move your library to another Mac, copy the photo folders (with `.halfstop`) and

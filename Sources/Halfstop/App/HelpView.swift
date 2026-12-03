@@ -103,6 +103,7 @@ struct HelpView: View {
         ("Deleting goes to the Trash", "Halfstop never erases files. Trashed photos come back with Finder's Put Back until you empty the Trash."),
         ("✦ Auto learns from your edits", "Once you have edited 20 photos, ✦ Auto adds what you usually change on similar ones. It learns on this Mac only; turn it off in Settings (⌘,)."),
         ("Edit from the command line or with an AI agent", "The halfstop command reads and edits photos from Terminal, so an AI agent with a shell, such as Claude Code, can edit with you (run halfstop --help). Settings (⌘,) shows how to install it. It only changes Halfstop's own edit files, never your photos, and every change is an undoable step."),
+        ("Updates from your source folder", "When the folder Halfstop was built in has new commits, an Update ready chip appears in the top bar: it rebuilds and restarts. Settings (⌘,) ▸ Versions rebuilds on demand and keeps your last five builds for rolling back."),
         ("Each photo keeps its own crop", "Paste settings copies everything except the crop. Presets never carry the crop, and carry masks only when saved with Include the masks."),
     ]
 
