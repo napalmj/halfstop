@@ -32,6 +32,7 @@ struct HalfstopApp: App {
     init() {
         SelfTest.runIfRequested()
         Bench.runIfRequested()
+        Soak.runIfRequested()
         // Before the library and settings are read.
         LegacyNames.migrateAppData()
         let store = LibraryStore(catalogURL: Snapshot.catalogOverride ?? Catalog.defaultURL)

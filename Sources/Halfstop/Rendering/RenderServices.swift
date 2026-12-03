@@ -335,14 +335,27 @@ struct ExportSettings: Codable {
 }
 
 enum Exporter {
-    /// How many photos to export side by side. Full-size develops take hundreds of megabytes
-    /// each, so two or three (more gained nothing in the export bench); resized ones are small,
-    /// so more of the machine can be used.
-    static func concurrency(for settings: ExportSettings, count: Int) -> Int {
+    /// Most memory, in MB, one export's CoreImage context aims to use for rendering.
+    static let exportMemoryLimitMB = 1024
+
+    /// How many photos to export side by side. Resized ones are small, so up to 4; full-size
+    /// ones two, and one for big photos (over 40 MP, such as high-resolution RAW files) on a Mac
+    /// with less than 32 GB, so the batch never pushes it into swapping.
+    static func concurrency(for settings: ExportSettings, count: Int, largestMegapixels: Double = 0) -> Int {
         let cores = ProcessInfo.processInfo.activeProcessorCount
-        let roomy = ProcessInfo.processInfo.physicalMemory >= 16 << 30
-        let n = settings.longEdge > 0 && settings.longEdge <= 4096 ? min(4, max(2, cores / 3)) : (roomy ? 3 : 2)
+        let gb = Double(ProcessInfo.processInfo.physicalMemory) / Double(1 << 30)
+        let n: Int
+        if settings.longEdge > 0 && settings.longEdge <= 4096 {
+            n = min(4, max(2, cores / 3))
+        } else {
+            n = largestMegapixels > 40 && gb < 32 ? 1 : 2
+        }
         return max(1, min(n, count))
+    }
+
+    /// The largest photo among `urls`, in megapixels, from the files' headers.
+    static func largestMegapixels(_ urls: [URL]) -> Double {
+        urls.lazy.compactMap { ImageSource.declaredPixelCount(url: $0) }.max().map { $0 / 1_000_000 } ?? 0
     }
 
     /// The scale to develop at so the result is just over `settings.longEdge` once cropped
@@ -357,7 +370,25 @@ enum Exporter {
         return min(1, (CGFloat(settings.longEdge) * 1.01 + 4) / finalLong)
     }
 
+    /// Exports one photo with a CoreImage context of its own, dropped when it's done.
+    ///
+    /// Exports used to render through the shared background context, which kept each photo's
+    /// full-size buffers (CoreImage keeps them per size, and every photo and crop is a new size):
+    /// a long RAW batch grew past 13 GB and slowed to minutes per photo as the Mac swapped.
+    /// Only dropping the context gives them back; `clearCaches()` on a kept one doesn't (the
+    /// memory soak reached 11 GB that way). CoreImage renders in tiles to stay near the memory
+    /// target, so a full-size RAW can't balloon either.
     static func export(_ photo: (url: URL, adjustments: Adjustments), settings: ExportSettings, to folder: URL) throws -> URL {
+        try autoreleasepool {
+            let ctx = CIContext(mtlDevice: Render.device, options: [.cacheIntermediates: false, .name: "halfstop.export",
+                                                                   .memoryTarget: exportMemoryLimitMB])
+            defer { ctx.clearCaches() }
+            return try export(photo, settings: settings, to: folder, context: ctx)
+        }
+    }
+
+    private static func export(_ photo: (url: URL, adjustments: Adjustments), settings: ExportSettings, to folder: URL,
+                               context ctx: CIContext) throws -> URL {
         if let n = ImageSource.declaredPixelCount(url: photo.url), n > Double(ImageSource.maxFullSizePixels) {
             throw NSError(domain: "Halfstop", code: 2, userInfo: [NSLocalizedDescriptionKey:
                 "\(photo.url.lastPathComponent) is too large to export (\(Int(n / 1_000_000)) megapixels; the limit is \(ImageSource.maxFullSizePixels / 1_000_000))"])
@@ -388,7 +419,6 @@ enum Exporter {
         let dest = reserveName(for: photo.url, format: settings.format, in: folder)
         var finished = false
         defer { if !finished { try? FileManager.default.removeItem(at: dest) } }
-        let ctx = Render.background
         let quality = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): settings.quality]
         switch settings.format {
         case .jpeg:

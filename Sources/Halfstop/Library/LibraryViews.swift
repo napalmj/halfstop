@@ -749,6 +749,7 @@ struct ExportSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var settings = ExportSheet.loadSettings()
     @State private var progress: Double?
+    @State private var finished = 0
     @State private var done: [URL] = []
     @State private var errors: [String] = []
     @State private var targets: [(url: URL, adjustments: Adjustments)] = []
@@ -793,7 +794,10 @@ struct ExportSheet: View {
 
             if let progress {
                 ProgressView(value: progress)
-                if progress >= 1 {
+                if progress < 1 {
+                    Text("\(finished) / \(targets.count) exported")
+                        .font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
+                } else {
                     HStack {
                         Text(errors.isEmpty ? "Exported \(done.count) photos" : "Exported \(done.count), \(errors.count) failed")
                             .font(.system(size: 12))
@@ -853,12 +857,15 @@ struct ExportSheet: View {
         let jobs = targets
         let settings = self.settings
         progress = 0
+        finished = 0
         done = []
         errors = []
         job = Task.detached(priority: .userInitiated) {
             try? FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
-            let results = await Exporter.exportAll(jobs, settings: settings, to: dest, concurrency: Exporter.concurrency(for: settings, count: jobs.count)) { finished in
-                await MainActor.run { progress = Double(finished) / Double(jobs.count) }
+            let concurrency = Exporter.concurrency(for: settings, count: jobs.count,
+                                                   largestMegapixels: Exporter.largestMegapixels(jobs.map(\.url)))
+            let results = await Exporter.exportAll(jobs, settings: settings, to: dest, concurrency: concurrency) { count in
+                await MainActor.run { finished = count; progress = Double(count) / Double(jobs.count) }
             }
             await MainActor.run {
                 for r in results {
