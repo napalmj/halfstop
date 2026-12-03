@@ -358,6 +358,33 @@ enum SelfTest {
         } catch {
             check("export writes resized JPEG", false, error.localizedDescription)
         }
+        // A resized export is developed small from the start: still exactly the size asked for
+        // (cropped and straightened too), and the same look as shrinking a full-size develop.
+        do {
+            var small = exp
+            small.crop.rect = NormRect(x: 0.1, y: 0.2, width: 0.7, height: 0.6); small.crop.angle = 4
+            small.clarity = 30; small.sharpening = 40
+            check("resized export develops small", Exporter.developScale(src.size, crop: small.crop, settings: settings) < 0.9, "")
+            let out = try Exporter.export((url, small), settings: settings, to: dir)
+            let loaded = CIImage(contentsOf: out)
+            check("cropped resized export is exact", loaded.map { max($0.extent.width, $0.extent.height) == 800 } ?? false,
+                  "\(loaded?.extent.size ?? .zero)")
+            func average(_ i: CIImage) -> [Float] {
+                var px = [Float](repeating: 0, count: 4)
+                let avg = i.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: i.extent)])
+                Render.background.render(avg, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+                                         format: .RGBAf, colorSpace: Render.sRGB)
+                return px
+            }
+            if let loaded, let fullOut = try? Exporter.export((url, small), settings: ExportSettings(), to: dir),
+               let full = CIImage(contentsOf: fullOut) {
+                let a = average(loaded), b = average(full)
+                let diff = zip(a, b).prefix(3).map { abs($0 - $1) }.max() ?? 1
+                check("resized export looks like the full-size develop", diff < 0.02, "\(a) vs \(b)")
+            }
+        } catch {
+            check("cropped resized export is exact", false, error.localizedDescription)
+        }
 
         // Mask refinement: subtract at the center of a radial, add in a corner.
         let size = CGSize(width: 1500, height: 1000)

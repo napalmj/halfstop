@@ -335,6 +335,28 @@ struct ExportSettings: Codable {
 }
 
 enum Exporter {
+    /// How many photos to export side by side. Full-size develops take hundreds of megabytes
+    /// each, so two or three (more gained nothing in the export bench); resized ones are small,
+    /// so more of the machine can be used.
+    static func concurrency(for settings: ExportSettings, count: Int) -> Int {
+        let cores = ProcessInfo.processInfo.activeProcessorCount
+        let roomy = ProcessInfo.processInfo.physicalMemory >= 16 << 30
+        let n = settings.longEdge > 0 && settings.longEdge <= 4096 ? min(4, max(2, cores / 3)) : (roomy ? 3 : 2)
+        return max(1, min(n, count))
+    }
+
+    /// The scale to develop at so the result is just over `settings.longEdge` once cropped
+    /// (1 for full size). Working small from the start, not shrinking at the end, is what makes
+    /// a resized export fast; radii and masks scale with the image, so the look is the same.
+    static func developScale(_ size: CGSize, crop: CropSettings, settings: ExportSettings) -> CGFloat {
+        guard settings.longEdge > 0, size.width > 0, size.height > 0 else { return 1 }
+        let frame = ImageSource.applyGeometry(CIImage(color: .black).cropped(to: CGRect(origin: .zero, size: size)), crop: crop, mode: .full)
+        let finalLong = max(frame.extent.width, frame.extent.height)
+        guard finalLong.isFinite, finalLong > 0 else { return 1 }
+        // A little to spare, so rounding never leaves it a pixel short; the last step resizes exactly.
+        return min(1, (CGFloat(settings.longEdge) * 1.01 + 4) / finalLong)
+    }
+
     static func export(_ photo: (url: URL, adjustments: Adjustments), settings: ExportSettings, to folder: URL) throws -> URL {
         if let n = ImageSource.declaredPixelCount(url: photo.url), n > Double(ImageSource.maxFullSizePixels) {
             throw NSError(domain: "Halfstop", code: 2, userInfo: [NSLocalizedDescriptionKey:
@@ -343,7 +365,9 @@ enum Exporter {
         guard let source = ImageSource(url: photo.url, maxPixelSize: nil) else {
             throw NSError(domain: "Halfstop", code: 1, userInfo: [NSLocalizedDescriptionKey: "Could not decode \(photo.url.lastPathComponent)"])
         }
-        var img = source.developed(photo.adjustments, exporting: true)
+        let scale = developScale(source.size, crop: photo.adjustments.crop, settings: settings)
+        let renderScale = source.decode(atScale: scale)
+        var img = source.developed(photo.adjustments, exporting: true, renderScale: renderScale)
         if settings.longEdge > 0 {
             let current = max(img.extent.width, img.extent.height)
             if current > CGFloat(settings.longEdge) {

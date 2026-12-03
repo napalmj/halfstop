@@ -857,7 +857,7 @@ struct ExportSheet: View {
         errors = []
         job = Task.detached(priority: .userInitiated) {
             try? FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
-            let results = await Exporter.exportAll(jobs, settings: settings, to: dest, concurrency: 2) { finished in
+            let results = await Exporter.exportAll(jobs, settings: settings, to: dest, concurrency: Exporter.concurrency(for: settings, count: jobs.count)) { finished in
                 await MainActor.run { progress = Double(finished) / Double(jobs.count) }
             }
             await MainActor.run {

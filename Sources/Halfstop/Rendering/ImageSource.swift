@@ -29,7 +29,7 @@ final class ImageSource {
     /// The camera provides a lens profile for this RAW file.
     private(set) var lensProfileSupported = false
     /// Oriented pixel size of the undeveloped image at the scale it was loaded.
-    let size: CGSize
+    private(set) var size: CGSize
 
     /// The most pixels decoded at full size (export). A tiny file can declare enormous dimensions
     /// (a 380 KB PNG decodes to gigabytes), so this is checked from the header before decoding.
@@ -110,6 +110,19 @@ final class ImageSource {
         self.asShotTint = 0
         self.defaultNoiseReduction = 0
         self.size = CGSize(width: image.width, height: image.height)
+    }
+
+    /// Prepares to develop at `scale` of the loaded size (an export smaller than the photo).
+    /// A RAW file then decodes at about that size itself, far less work than decoding every
+    /// pixel and shrinking afterwards. Returns the `renderScale` still to pass to `developed`.
+    func decode(atScale scale: CGFloat) -> CGFloat {
+        guard scale < 0.999, scale > 0, let raw else { return scale }
+        let before = max(size.width, size.height)
+        raw.scaleFactor *= Float(scale)
+        guard let out = raw.outputImage, before > 0 else { return scale }
+        size = out.extent.size
+        // The RAW decoder may not land exactly on the scale asked for.
+        return min(1, scale * before / max(size.width, size.height, 1))
     }
 
     // MARK: - Develop
