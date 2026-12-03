@@ -15,6 +15,8 @@ enum Render {
     static let background = CIContext(mtlDevice: device, options: [.cacheIntermediates: false, .name: "halfstop.background"])
     static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
     static let displayP3 = CGColorSpace(name: CGColorSpace.displayP3)!
+    /// CoreImage's working space: buffers in it hold exactly what the filters computed.
+    static let linearSRGB = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
 }
 
 // MARK: - Thumbnails
@@ -416,7 +418,8 @@ enum Exporter {
         }
         let scale = developScale(source.size, crop: photo.adjustments.crop, settings: settings)
         let renderScale = source.decode(atScale: scale)
-        var img = source.developed(photo.adjustments, exporting: true, renderScale: renderScale)
+        var img = source.developed(photo.adjustments, exporting: true, renderScale: renderScale,
+                                   flatten: { flattened($0, context: ctx) })
         if settings.longEdge > 0 {
             let current = max(img.extent.width, img.extent.height)
             if current > CGFloat(settings.longEdge) {
@@ -448,6 +451,26 @@ enum Exporter {
         }
         finished = true
         return dest
+    }
+
+    /// `img` rendered into a half-float buffer on the GPU, as an image that starts from there.
+    /// Cuts the filter graph in two, so whatever comes next reads one buffer instead of
+    /// re-running everything before it (see the mask loop in `ImageSource.developed`).
+    /// Linear color in and out, so the pixels are unchanged.
+    static func flattened(_ img: CIImage, context ctx: CIContext) -> CIImage {
+        let e = img.extent
+        guard e.width.isFinite, e.height.isFinite, e.width >= 1, e.height >= 1 else { return img }
+        let w = Int(e.width.rounded(.up)), h = Int(e.height.rounded(.up))
+        let attrs = [kCVPixelBufferIOSurfacePropertiesKey: [String: Any](),
+                     kCVPixelBufferMetalCompatibilityKey: true] as CFDictionary
+        var buffer: CVPixelBuffer?
+        guard CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_64RGBAHalf, attrs, &buffer) == kCVReturnSuccess,
+              let buffer else { return img }
+        let shift = CGAffineTransform(translationX: -e.minX, y: -e.minY)
+        ctx.render(img.transformed(by: shift), to: buffer, bounds: CGRect(x: 0, y: 0, width: w, height: h),
+                   colorSpace: Render.linearSRGB)
+        return CIImage(cvPixelBuffer: buffer, options: [.colorSpace: Render.linearSRGB])
+            .transformed(by: shift.inverted()).cropped(to: e)
     }
 
     /// Exports several photos, `concurrency` at a time (each full-size decode is large, so not more).

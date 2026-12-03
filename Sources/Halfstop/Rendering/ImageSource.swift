@@ -132,8 +132,10 @@ final class ImageSource {
     ///   - exporting: detect subjects synchronously instead of skipping them while pending.
     ///   - renderScale: develop at this fraction of the source's resolution (the live preview
     ///     passes what fits on screen). Radii and masks scale with the image, so the look holds.
+    ///   - flatten: renders the image so far into a buffer and returns it, called before each
+    ///     masked adjustment (export passes one; see `Exporter.flattened`).
     func developed(_ a: Adjustments, geometry: GeometryMode = .full, overlayMask: UUID? = nil, exporting: Bool = false,
-                   renderScale: CGFloat = 1) -> CIImage {
+                   renderScale: CGFloat = 1, flatten: ((CIImage) -> CIImage)? = nil) -> CIImage {
         var img: CIImage
         if let raw {
             if lensProfileSupported, raw.isLensCorrectionEnabled != a.lens.profile { raw.isLensCorrectionEnabled = a.lens.profile }
@@ -217,11 +219,18 @@ final class ImageSource {
             img = f.outputImage ?? img
         }
         // Local adjustments, each blended through its mask.
+        //
+        // Each one reads the image twice (the adjusted copy and the background it blends over),
+        // so chained masks make a graph whose paths double with every mask. CoreImage works out
+        // each tile's regions along every path: a 6000×4000 export took 0.4 s with one mask,
+        // 4 s with three, and didn't finish in minutes with four or more. `flatten` renders the
+        // image so far into a buffer before each mask, so each mask costs the same.
         var overlay: CIImage?
         for mask in a.masks where mask.enabled {
             let needsApply = !mask.local.isNeutral
             let wantsOverlay = mask.id == overlayMask
             guard needsApply || wantsOverlay else { continue }
+            if needsApply, let flatten { img = flatten(img) }
             guard let m = MaskRenderer.image(for: mask, size: extent.size, url: url, base: img,
                                              canDetect: !isProxy, exporting: exporting) else { continue }
             if needsApply {

@@ -358,6 +358,33 @@ enum SelfTest {
         } catch {
             check("export writes resized JPEG", false, error.localizedDescription)
         }
+        // Many masks: each one used to double the work, so 13 never finished. Export renders the
+        // image into a buffer before each mask; same pixels, and a cost that grows by one mask's worth.
+        do {
+            var many = Adjustments(); many.clarity = 15; many.shadows = 20
+            many.masks = (0..<13).map { i in
+                var mk = Mask(name: "m\(i)", kind: i % 2 == 0 ? .radial : .linear)
+                mk.center = NormPoint(x: 0.15 + 0.05 * Double(i), y: 0.5)
+                mk.local.exposure = 0.2; mk.local.shadows = 15; mk.local.clarity = 10
+                return mk
+            }
+            let t0 = Date()
+            let out = try Exporter.export((url, many), settings: ExportSettings(), to: dir)
+            let secs = Date().timeIntervalSince(t0)
+            check("export with 13 masks finishes quickly", secs < 5 && CIImage(contentsOf: out) != nil, String(format: "%.2f s", secs))
+            var two = many; two.masks = Array(many.masks.prefix(2))
+            let ctx = CIContext(mtlDevice: Render.device, options: [.cacheIntermediates: false])
+            let plain = src.developed(two, exporting: true)
+            let flat = src.developed(two, exporting: true, flatten: { Exporter.flattened($0, context: ctx) })
+            let d = (0..<9).map { i -> Double in
+                let p = (0.1 + 0.4 * Double(i % 3), 0.1 + 0.4 * Double(i / 3))
+                let x = sample(plain, p.0, p.1), y = sample(flat, p.0, p.1)
+                return Double(abs(x.luma - y.luma))
+            }.max() ?? 1
+            check("flattening between masks keeps the pixels", d < 0.005, "\(d)")
+        } catch {
+            check("export with 13 masks finishes quickly", false, error.localizedDescription)
+        }
         // A resized export is developed small from the start: still exactly the size asked for
         // (cropped and straightened too), and the same look as shrinking a full-size develop.
         do {

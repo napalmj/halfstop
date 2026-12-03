@@ -6,6 +6,10 @@ All notable changes to Halfstop are listed here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- Exporting a photo with several masks no longer takes forever. Each mask doubled the work of
+  the export, so a photo with 13 masks ran for minutes without finishing. Export now flattens the
+  image before each mask, so a mask adds a fixed, small cost: that photo exports in seconds, and
+  the pixels are the same.
 - A long export no longer stalls when you walk away. Once the window was hidden or the display
   slept, macOS put Halfstop into App Nap and an overnight export barely moved for hours. Exports,
   batch Auto and batch themes now tell macOS they're running, which keeps App Nap off and the Mac
