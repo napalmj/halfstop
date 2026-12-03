@@ -186,6 +186,37 @@ Masks apply adjustments to part of the photo, each with its own sliders.
   click the photo to pick it, then set the **Tolerance**. Turn on the overlay to see what's kept.
 - **O** shows or hides the red overlay that displays the mask.
 
+### Themes
+
+The **Themes** section of the Quick panel puts a whole look on the photo in one click. Each tile
+previews its theme on the photo you're editing.
+
+A theme reads the photo before it edits it. It finds the side the light comes from (whichever side
+of the frame is brighter), the faces, and whether the photo is bright, dark or in between. Then it
+places local light to suit it: a warm glow from the top corner on the light's side, reaching
+across the faces, and shade on the other side and low in the frame that fades out before the
+nearest face. Photos shot from above, or with even light top to bottom, get no shade from below.
+Last, it sets the theme's color and tone: curve, color grading, HSL, grain and vignette.
+
+| Theme | Look |
+|---|---|
+| Cinematic | Warm directional glow and shade, teal shadows and warm highlights |
+| Golden hour | A low, warm sun from the light's side, haze in the glow, warm skin, lifted shadows |
+| Vintage | An old print: faded blacks, yellowed highlights, muted color, grain, soft vignette |
+| Film | Matte blacks, gentle contrast, teal shadows, fine grain |
+| Moody | A darker frame with deep shadows and muted greens; faces kept bright |
+| Bright and airy | Lifted shadows, soft contrast, clean whites, pastel color |
+| Black and white | Skin rendered bright, skies darker, grain, the light side kept brighter |
+
+- **Amount** sets how strong the theme is. Under it, the panel says what the theme read
+  ("Light from the upper right, 2 faces").
+- Picking another theme replaces the one on the photo instead of piling on. **None** or **Reset**
+  takes it off. Changes you make after a theme are kept when you switch or remove it.
+- The theme's masks show in the mask list, named after it, so you can fine-tune them. Your crop,
+  removed spots and other masks stay as they are.
+- For many photos, select them in the library, then right-click ▸ **Apply Theme** (also in the
+  **Photo** menu). Each photo is read on its own and gets its own undoable step.
+
 ### History and snapshots
 
 The panel on the left of the editor lists every edit as a named step (auto actions and changes made
@@ -237,6 +268,7 @@ Halfstop.app, run the line again. To remove the tool, delete `~/.local/bin/halfs
 | `halfstop get <photo>…` | The current slider values and where the photo is in its history |
 | `halfstop set <photo>… name=value…` | Changes sliders: `exposure=0.5` sets a value, `exposure+=0.3` and `contrast-=10` change it. Optional `--label "Warmer"` names the step |
 | `halfstop masks <photo>…` | Lists masks; `--add` or `--replace <file.json>` sets local light and color (radial, linear, subject, sky), `--clear` removes them |
+| `halfstop theme <photo>…` | Says which theme the photo has and what a theme reads from it; `--apply cinematic` (or `golden-hour`, `vintage`, `film`, `moody`, `bright-airy`, `black-white`) puts one on, `--amount 60` sets its strength, `--remove` takes it off |
 | `halfstop auto <photo>…` | ✦ Auto, exactly as in the app (including Learn from my edits, if it's on) |
 | `halfstop straighten <photo>…` | Auto straighten. Prints "No horizon found" and changes nothing if there's no clear horizon |
 | `halfstop undo <photo>…`, `halfstop redo <photo>…` | One step back or forward in the photo's history |
@@ -247,7 +279,7 @@ The sliders are `temperature`, `tint`, `exposure` (in EV, -5 to 5), `contrast`, 
 `shadows`, `whites`, `blacks`, `vibrance`, `saturation`, `vignette` (each -100 to 100),
 `sharpening` and `noise_reduction` (0 to 100). Values outside the range are clamped, and the tool
 says so. Crop, tone curves, HSL and hue curves, color grading, removed spots and the lens
-profile and fringing switches can't be changed from the command line.
+profile and fringing switches can't be changed from the command line, except by a theme.
 
 `halfstop masks <photo>` lists a photo's masks. `--add <file.json>` adds masks from a file,
 `--replace <file.json>` swaps all of them, and `--clear` removes them, each as one undoable step.

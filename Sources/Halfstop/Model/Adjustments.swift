@@ -728,6 +728,8 @@ struct Adjustments: Codable, Hashable {
     // Lens and geometry
     var lens = LensCorrection()
     var crop = CropSettings()
+    // The one-click theme on the photo, if any (what it changed, so it can be replaced or taken off)
+    var theme: ThemeState?
 
     static let identityCurve = [CurvePoint(x: 0, y: 0), CurvePoint(x: 1, y: 1)]
 
@@ -788,6 +790,7 @@ struct Adjustments: Codable, Hashable {
     func presetLook(includeMasks: Bool) -> Adjustments {
         var look = self
         look.crop = CropSettings()
+        look.theme = nil
         look.masks = includeMasks ? masks.map { mask in
             var m = mask
             if m.kind == .subject { m.subjects = nil }
@@ -807,6 +810,8 @@ struct Adjustments: Codable, Hashable {
             return m
         }
         copy.spots = other.spots
+        // The theme's record no longer matches what the preset set: its masks stay as plain masks.
+        copy.theme = nil
         return copy
     }
 
@@ -856,6 +861,7 @@ struct Adjustments: Codable, Hashable {
         spots = t.array(.spots, default: d.spots, limit: EditLimits.spots)
         lens = v(.lens, d.lens)
         crop = v(.crop, d.crop)
+        theme = t.optional(.theme, as: ThemeState.self)
     }
 }
 

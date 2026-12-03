@@ -76,7 +76,8 @@ struct AutoRun: Equatable {
 
 /// Progress of an auto action over several photos.
 struct BatchAuto: Equatable {
-    let kind: AutoKind
+    /// What runs ("Auto", "Theme: Cinematic"), for the progress line.
+    let label: String
     var done: Int
     let total: Int
 }
@@ -1241,7 +1242,7 @@ final class LibraryStore {
     func runAuto(_ kind: AutoKind, on photos: [Photo]) -> Task<Int, Never>? {
         guard batchAuto == nil, !photos.isEmpty else { return nil }
         for p in photos { commitPending(p) }
-        batchAuto = BatchAuto(kind: kind, done: 0, total: photos.count)
+        batchAuto = BatchAuto(label: kind.label, done: 0, total: photos.count)
         let task = Task { [weak self] () -> Int in
             var applied = 0
             for photo in photos {
@@ -1265,6 +1266,97 @@ final class LibraryStore {
     /// Stops a running batch. Photos already done keep their edits.
     func cancelBatchAuto() {
         batchAutoTask?.cancel()
+    }
+
+    // MARK: - Themes
+
+    /// What themes read from the photo being edited, once measured for its current crop (the
+    /// Themes section shows it and previews each theme with it).
+    private(set) var themeReading: ThemeReading?
+    /// A theme being measured for the photo being edited.
+    private(set) var themeBusy: PhotoTheme?
+
+    /// Measures the current photo for themes if its reading is missing or for another crop.
+    func loadThemeReading() async {
+        guard let photo = current else { themeReading = nil; return }
+        let url = photo.url, adjustments = photo.adjustments
+        if let r = themeReading, r.crop == adjustments.crop, themeReadingURL == url { return }
+        let reading = await AutoEngine.shared.themeReading(url: url, adjustments: adjustments)
+        guard current?.url == url, current?.adjustments.crop == adjustments.crop else { return }
+        themeReading = reading
+        themeReadingURL = url
+    }
+    @ObservationIgnored private var themeReadingURL: URL?
+
+    /// The reading for the current photo if it's up to date.
+    var currentThemeReading: ThemeReading? {
+        guard let photo = current, themeReadingURL == photo.url, let r = themeReading, r.crop == photo.adjustments.crop else { return nil }
+        return r
+    }
+
+    /// Puts `theme` on the photo being edited (replacing any other), or takes it off with nil, as
+    /// one history step. Keeps the current Amount when switching.
+    @discardableResult
+    func applyTheme(_ theme: PhotoTheme?) -> Task<Bool, Never>? {
+        guard let photo = current, themeBusy == nil else { return nil }
+        commitPending(photo)
+        let start = photo.adjustments
+        guard let theme else {
+            guard start.theme != nil else { return nil }
+            applyStep(photo, ThemeEngine.remove(from: start), label: "Remove theme")
+            return Task { true }
+        }
+        let amount = start.theme?.amount ?? 1
+        themeBusy = theme
+        return Task { [weak self] in
+            let reading = await AutoEngine.shared.themeReading(url: photo.url, adjustments: start)
+            guard let self else { return false }
+            self.themeBusy = nil
+            guard let reading, self.current === photo, photo.adjustments == start else { return false }
+            if self.themeReadingURL == photo.url || self.themeReading == nil { self.themeReading = reading; self.themeReadingURL = photo.url }
+            self.applyStep(photo, ThemeEngine.apply(theme, amount: amount, reading: reading, to: start), label: "Theme: \(theme.name)")
+            return true
+        }
+    }
+
+    /// Changes the Amount of the photo's theme while a slider drags (merged into one step, like a slider).
+    func setThemeAmount(_ amount: Double) {
+        guard let t = current?.adjustments.theme, let reading = currentThemeReading else { return }
+        edit { $0 = ThemeEngine.apply(t.theme, amount: amount, reading: reading, to: $0) }
+    }
+
+    /// Puts `theme` (nil: takes themes off) on each of `photos`, each read on its own and given its
+    /// own history step. Returns how many changed; nil if a batch is already running.
+    @discardableResult
+    func applyTheme(_ theme: PhotoTheme?, to photos: [Photo], amount: Double = 1) -> Task<Int, Never>? {
+        guard batchAuto == nil, !photos.isEmpty else { return nil }
+        for p in photos { commitPending(p) }
+        batchAuto = BatchAuto(label: theme.map { "Theme: \($0.name)" } ?? "Remove theme", done: 0, total: photos.count)
+        let task = Task { [weak self] () -> Int in
+            var applied = 0
+            for photo in photos {
+                guard let self, !Task.isCancelled else { break }
+                let start = photo.adjustments
+                var next: Adjustments?
+                if let theme {
+                    if let reading = await AutoEngine.shared.themeReading(url: photo.url, adjustments: start) {
+                        next = ThemeEngine.apply(theme, amount: amount, reading: reading, to: start)
+                    }
+                } else {
+                    next = ThemeEngine.remove(from: start)
+                }
+                if !Task.isCancelled, let next, photo.adjustments == start, next != start {
+                    self.applyStep(photo, next, label: theme.map { "Theme: \($0.name)" } ?? "Remove theme")
+                    applied += 1
+                }
+                self.batchAuto?.done += 1
+            }
+            self?.batchAuto = nil
+            self?.batchAutoTask = nil
+            return applied
+        }
+        batchAutoTask = task
+        return task
     }
 
     /// An auto action from a menu: the photo being edited in the editor, the selection in the grid.

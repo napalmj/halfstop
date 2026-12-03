@@ -28,7 +28,11 @@ touches a photo file's name is the optional rename on import, which is off by de
   protect skin tones. Tone and WB do just those, and Auto straighten levels a tilted horizon.
 - **Learns your style.** With Learn from my edits (on by default), ✦ Auto adapts to how you finish
   similar photos once you have edited 20, from your own edits only and entirely on your Mac.
-- **Command-line tool.** `halfstop info`, `set`, `masks`, `auto`, `straighten`, `undo` and `render` read
+- **Themes.** One-click looks (Cinematic, Golden hour, Vintage, Film, Moody, Bright and airy,
+  Black and white) that read each photo first: where the light comes from, the faces and how bright
+  the scene is. Each places its own glow and shade to suit the photo, then sets color and tone, with
+  an Amount slider. Switching themes replaces the last one; taking one off keeps your own changes.
+- **Command-line tool.** `halfstop info`, `set`, `masks`, `theme`, `auto`, `straighten`, `undo` and `render` read
   and edit photos from Terminal, so an AI agent with a shell, such as Claude Code, can edit with you.
   Every change is an undoable step, and the open app shows it right away. See
   [Editing from the command line](docs/USER-GUIDE.md#editing-from-the-command-line--with-an-ai-agent).

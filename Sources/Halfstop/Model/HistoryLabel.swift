@@ -31,6 +31,14 @@ enum HistoryLabel {
     }
 
     static func describe(from a: Adjustments, to b: Adjustments) -> String {
+        if a.theme != b.theme {
+            switch (a.theme, b.theme) {
+            case (_, nil): return "Remove theme"
+            case let (old?, new?) where old.theme == new.theme && old.amount != new.amount:
+                return "\(new.theme.name) \(Int((new.amount * 100).rounded()))%"
+            case let (_, new?): return "Theme: \(new.theme.name)"
+            }
+        }
         var parts: [String] = []
 
         let changedGlobals = globals.filter { a[keyPath: $0.key] != b[keyPath: $0.key] }

@@ -16,7 +16,7 @@ import Darwin
 @MainActor
 enum CommandLineTool {
     enum Command: String, CaseIterable {
-        case info, get, set, masks, auto, straighten, undo, redo, render, help
+        case info, get, set, masks, theme, auto, straighten, undo, redo, render, help
     }
 
     /// Whether the arguments ask for the command line tool rather than the app.
@@ -61,6 +61,14 @@ enum CommandLineTool {
         var force = false
         /// `masks`: what to do with the photo's masks; nil lists them.
         var maskChange: MaskChange?
+        /// `theme`: put one on (`--apply`) or take it off (`--remove`); nil with no amount describes it.
+        var themeChange: ThemeChange?
+        /// `theme --amount`, 0...1.
+        var themeAmount: Double?
+    }
+
+    enum ThemeChange: Equatable {
+        case apply(PhotoTheme), remove
     }
 
     /// `halfstop masks --add/--replace <file> / --clear`. Masks come from a JSON file in the
@@ -114,7 +122,7 @@ enum CommandLineTool {
                     ? (String(a[..<a.firstIndex(of: "=")!]), String(a[a.index(after: a.firstIndex(of: "=")!)...]))
                     : (a, nil)
                 switch (command, name) {
-                case (.set, "--label"), (.masks, "--label"):
+                case (.set, "--label"), (.masks, "--label"), (.theme, "--label"):
                     guard let v = inline ?? value(name) else { return .usage("--label needs a text, like --label \"Warmer\".", json: json) }
                     o.label = v
                 case (.render, "-o"), (.render, "--output"):
@@ -134,6 +142,20 @@ enum CommandLineTool {
                     case .success(let list): o.maskChange = name == "--add" ? .add(list) : .replace(list)
                     case .failure(let e): return .usage(e.message, json: json)
                     }
+                case (.theme, "--apply"):
+                    guard o.themeChange == nil else { return .usage("Give one of --apply or --remove.", json: json) }
+                    let names = PhotoTheme.allCases.map(\.rawValue).joined(separator: ", ")
+                    guard let v = inline ?? value(name) else { return .usage("--apply needs a theme: \(names).", json: json) }
+                    guard let t = PhotoTheme.named(v) else { return .usage("No theme “\(v)”. Themes: \(names).", json: json) }
+                    o.themeChange = .apply(t)
+                case (.theme, "--remove"):
+                    guard o.themeChange == nil else { return .usage("Give one of --apply or --remove.", json: json) }
+                    o.themeChange = .remove
+                case (.theme, "--amount"):
+                    guard let v = inline ?? value(name), let n = Double(v), n.isFinite, (0...100).contains(n) else {
+                        return .usage("--amount needs a number from 0 to 100 (percent).", json: json)
+                    }
+                    o.themeAmount = n / 100
                 case (.masks, "--clear"):
                     guard o.maskChange == nil else { return .usage("Give one of --add, --replace or --clear.", json: json) }
                     o.maskChange = .clear
@@ -158,6 +180,8 @@ enum CommandLineTool {
         switch command {
         case .set:
             if let problem = EditFields.validate(o.changes) { return .usage(problem, json: json) }
+        case .theme:
+            if o.themeChange == .remove && o.themeAmount != nil { return .usage("--amount goes with --apply, or alone to change the theme's amount.", json: json) }
         case .render:
             guard o.photos.count == 1 else { return .usage("render takes one photo at a time.", json: json) }
             guard o.output != nil else { return .usage("render needs -o <file.jpg> for the preview it writes.", json: json) }
@@ -326,6 +350,7 @@ extension CommandLineTool {
                 case .get: return .success(try info(url, withAnalysis: false))
                 case .set: return .success(try set(url))
                 case .masks: return .success(try masks(url))
+                case .theme: return .success(try theme(url))
                 case .auto: return .success(try auto(url))
                 case .straighten: return .success(try straighten(url))
                 case .undo: return .success(try step(url, by: -1))
@@ -523,6 +548,70 @@ extension CommandLineTool {
             }
             if limited { lines.append("kept the first \(EditLimits.masks) masks") }
             return Report(json: json, lines: lines)
+        }
+
+        /// Describes the photo's theme and what themes read from it, or puts one on or takes it off
+        /// as one history step.
+        func theme(_ url: URL) throws -> Report {
+            func stateJSON(_ t: ThemeState?) -> JSONValue {
+                guard let t else { return .null }
+                return ["id": .string(t.theme.rawValue), "name": .string(t.theme.name), "amount_percent": .int(Int((t.amount * 100).rounded())),
+                        "masks": .int(t.maskIDs.count), "reading": .string(t.reading)]
+            }
+            func readingJSON(_ r: ThemeReading) -> JSONValue {
+                let plan = LightPlan(r)
+                return ["summary": .string(plan.summary), "light_side": .string(plan.lightRight ? "right" : "left"),
+                        "light_side_clear": .bool(plan.sure), "even_top_to_bottom": .bool(plan.flat), "faces": .int(plan.faces.count),
+                        "luminance_grid": .array(r.grid.map { .number($0, places: 3) })]
+            }
+            if options.themeChange == .remove {
+                let label = options.label.map(EditFields.cleanLabel) ?? "Remove theme"
+                guard let done = try edit(url, label: label, { $0.theme == nil ? nil : ThemeEngine.remove(from: $0) }) else {
+                    return Report(json: ["changed": false, "theme": .null], lines: ["no theme to remove"])
+                }
+                return changeReport(done.before.adjustments, done.after.adjustments, label: label, extra: ["theme": .null])
+            }
+            // Measured outside the lock (it decodes the photo). If the crop changed meanwhile, measure again.
+            for _ in 0..<3 {
+                let start = try read(url).adjustments
+                guard let reading = environment.engine.themeReadingNow(url: url, adjustments: start) else {
+                    throw CommandError("The photo couldn't be decoded.")
+                }
+                let chosen: PhotoTheme
+                switch options.themeChange {
+                case .apply(let t): chosen = t
+                default:
+                    guard options.themeAmount != nil else {
+                        let t = start.theme
+                        var lines = [t.map { "theme: \($0.theme.name) \(Int(($0.amount * 100).rounded()))% (\($0.maskIDs.count) masks)" } ?? "no theme"]
+                        lines.append("reads: \(LightPlan(reading).summary)")
+                        lines.append("themes: " + PhotoTheme.allCases.map(\.rawValue).joined(separator: ", "))
+                        return Report(json: ["theme": stateJSON(t), "reading": readingJSON(reading),
+                                             "themes": .array(PhotoTheme.allCases.map { .string($0.rawValue) })],
+                                      lines: lines)
+                    }
+                    guard let t = start.theme?.theme else { throw CommandError("No theme on this photo to change the amount of; give --apply NAME.") }
+                    chosen = t
+                }
+                let amount = options.themeAmount ?? start.theme?.amount ?? 1
+                let label = options.label.map(EditFields.cleanLabel) ?? "Theme: \(chosen.name)"
+                var stale = false
+                let done = try edit(url, label: label) { a in
+                    guard a.crop == start.crop else { stale = true; return nil }
+                    return ThemeEngine.apply(chosen, amount: amount, reading: reading, to: a)
+                }
+                if stale { continue }
+                guard let done else {
+                    return Report(json: ["changed": false, "theme": stateJSON(start.theme), "reading": readingJSON(reading)],
+                                  lines: ["no change: the photo already has \(chosen.name) at \(Int((amount * 100).rounded()))%"])
+                }
+                let after = done.after.adjustments
+                var r = changeReport(done.before.adjustments, after, label: label,
+                                     extra: ["theme": stateJSON(after.theme), "reading": readingJSON(reading)])
+                r.lines.append("\(chosen.name) at \(Int((amount * 100).rounded()))%, \(after.theme?.maskIDs.count ?? 0) masks; read: \(LightPlan(reading).summary)")
+                return r
+            }
+            throw CommandError("The photo's crop kept changing while the theme measured it; try again.")
         }
 
         mutating func auto(_ url: URL) throws -> Report {

@@ -118,6 +118,7 @@ private struct QuickPanel: View {
             ScopedSlider(title: "Saturation", global: \.saturation)
             ScopedSlider(title: "Vignette", global: \.vignette)
         }
+        ThemesSection()
         CropButtonRow()
         HStack {
             Text("Need masks, curves or color wheels?")
@@ -130,6 +131,119 @@ private struct QuickPanel: View {
                 .foregroundStyle(Theme.accent)
         }
         .padding(16)
+    }
+}
+
+/// One-click themes: a tile per theme previewing it on this photo, Amount, and what it read.
+private struct ThemesSection: View {
+    @Environment(LibraryStore.self) private var store
+    @State private var expanded = true
+
+    var body: some View {
+        let state = store.current?.adjustments.theme
+        PanelSection(title: "Themes", expanded: $expanded, isModified: state != nil, onReset: { store.applyTheme(nil) }) {
+            VStack(alignment: .leading, spacing: 10) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
+                    ThemeTile(theme: nil)
+                    ForEach(PhotoTheme.allCases) { ThemeTile(theme: $0) }
+                }
+                if let state {
+                    AdjustSlider(title: "Amount", value: state.amount * 100, range: 0...100, defaultValue: 100,
+                                 format: { "\(Int($0.rounded()))%" },
+                                 onBegin: store.checkpoint,
+                                 onChange: { store.setThemeAmount($0 / 100) })
+                        .disabled(store.currentThemeReading == nil)
+                    Text("\(state.reading). \(state.theme.about.prefix(1).uppercased() + state.theme.about.dropFirst()).")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("Each theme reads the photo (where the light comes from, faces, brightness) and places its light to suit it.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 12)
+        }
+        .task(id: ThemeReadingKey(url: store.current?.url, crop: store.current?.adjustments.crop)) {
+            guard expanded else { return }
+            await store.loadThemeReading()
+        }
+        .onChange(of: expanded) { _, open in
+            if open { Task { await store.loadThemeReading() } }
+        }
+    }
+}
+
+private struct ThemeReadingKey: Equatable {
+    let url: URL?
+    let crop: CropSettings?
+}
+
+/// One theme as a small preview of this photo (nil: the photo without a theme).
+private struct ThemeTile: View {
+    @Environment(LibraryStore.self) private var store
+    let theme: PhotoTheme?
+    @State private var image: CGImage?
+
+    private struct Key: Equatable {
+        let url: URL
+        let adjustments: Adjustments
+    }
+
+    /// The photo's edits with this tile's theme (its current Amount kept), without the masks'
+    /// subject detection a thumbnail can't do.
+    private var preview: Key? {
+        guard let photo = store.current else { return nil }
+        let a = photo.adjustments
+        guard let theme else { return Key(url: photo.url, adjustments: ThemeEngine.remove(from: a)) }
+        if a.theme?.theme == theme { return Key(url: photo.url, adjustments: a) }
+        guard let reading = store.currentThemeReading else { return nil }
+        return Key(url: photo.url, adjustments: ThemeEngine.apply(theme, amount: a.theme?.amount ?? 1, reading: reading, to: a))
+    }
+
+    var body: some View {
+        let current = store.current?.adjustments.theme?.theme
+        let selected = current == theme
+        Button { store.applyTheme(theme) } label: {
+            VStack(spacing: 0) {
+                ZStack {
+                    Theme.panelRaised
+                    if let image {
+                        Image(decorative: image, scale: 1).resizable().interpolation(.medium).aspectRatio(contentMode: .fill)
+                    }
+                    if store.themeBusy != nil && store.themeBusy == theme { ProgressView().controlSize(.small) }
+                }
+                .frame(height: 46)
+                .clipped()
+                Text(theme?.name ?? "None")
+                    .font(.system(size: 10.5))
+                    .lineLimit(1)
+                    .foregroundStyle(selected ? Theme.text : Theme.secondary)
+                    .padding(.vertical, 3)
+                    .frame(maxWidth: .infinity)
+                    .background(Theme.panelRaised)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(selected ? Theme.accent : Color.clear, lineWidth: 1.5))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(store.current == nil || store.themeBusy != nil)
+        .help(theme.map { "\($0.name): \($0.about)" } ?? "No theme")
+        .task(id: preview) {
+            guard let key = preview else { return }
+            if let hit = ThumbnailService.shared.cached(url: key.url, adjustments: key.adjustments) { image = hit; return }
+            if image != nil {
+                try? await Task.sleep(for: .milliseconds(300))
+                if Task.isCancelled { return }
+            }
+            if let out = await ThumbnailService.shared.image(url: key.url, adjustments: key.adjustments), !Task.isCancelled {
+                image = out
+            }
+        }
     }
 }
 

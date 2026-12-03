@@ -512,6 +512,15 @@ struct AutoAndPresetItems: View {
             }
         }
         .disabled(photos.isEmpty)
+        Menu("Apply Theme" + suffix) {
+            ForEach(PhotoTheme.allCases) { theme in
+                Button(theme.name) { store.applyTheme(theme, to: photos) }
+            }
+            Divider()
+            Button("Remove Theme") { store.applyTheme(nil, to: photos) }
+                .disabled(!photos.contains { $0.adjustments.theme != nil })
+        }
+        .disabled(busy || photos.isEmpty)
     }
 }
 
@@ -526,7 +535,7 @@ private struct BatchAutoStatus: View {
                     .progressViewStyle(.linear)
                     .controlSize(.mini)
                     .frame(width: 60)
-                Text("\(batch.kind.label) \(min(batch.done + 1, batch.total)) of \(batch.total)")
+                Text("\(batch.label) \(min(batch.done + 1, batch.total)) of \(batch.total)")
                     .font(.system(size: 11.5))
                     .foregroundStyle(Theme.secondary)
                     .monospacedDigit()

@@ -17,6 +17,12 @@ All notable changes to Halfstop are listed here. The format follows
   drags low-key, high-key or night photos toward middle gray.
 
 ### Added
+- Themes: one-click looks that read each photo before editing it (where the light comes from, the
+  faces, how bright the scene is) and place their own glow and shade to suit it. Cinematic, Golden
+  hour, Vintage, Film, Moody, Bright and airy, and Black and white, each with an Amount slider. They
+  are in the Quick panel, which previews each theme on the photo, in the library's right-click menu
+  and the Photo menu for many photos at once, and in `halfstop theme`. Switching themes replaces the
+  last one, and taking one off keeps changes made since.
 - `halfstop masks` lists a photo's masks, or adds (`--add`), replaces (`--replace`) or removes
   (`--clear`) them from a JSON file in Halfstop's own mask format: radial, linear, subject and sky
   masks with their own light and color sliders. Each change is one undoable step. Unknown fields are

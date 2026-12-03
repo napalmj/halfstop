@@ -400,6 +400,14 @@ struct HalfstopCommands: Commands {
                 }
             }
             .disabled(store.targets.isEmpty)
+            Menu("Apply Theme") {
+                ForEach(PhotoTheme.allCases) { theme in
+                    Button(theme.name) { store.applyTheme(theme, to: store.targets) }
+                }
+                Divider()
+                Button("Remove Theme") { store.applyTheme(nil, to: store.targets) }
+            }
+            .disabled(store.targets.isEmpty || store.batchAuto != nil)
             Divider()
             Button("Save Preset…") { store.showSavePreset = true }
             Divider()
