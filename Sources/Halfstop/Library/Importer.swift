@@ -205,10 +205,14 @@ extension LibraryStore {
             do {
                 try fm.moveItem(at: item.current, to: dest)
                 let old = URL(fileURLWithPath: root).appendingPathComponent(item.from)
-                for (from, to) in zip(SidecarFiles.all(for: old), SidecarFiles.all(for: dest))
-                    where LibraryFiles.kind(from) == .file && SidecarFiles.isSafe(from, for: old) && SidecarFiles.isSafe(to, for: dest)
-                    && LibraryFiles.kind(to) == nil {
-                    try? fm.moveItem(at: from, to: to)
+                // The photo's edits, and its virtual copies' edits, follow it.
+                for n in [0] + VirtualCopies.copies(of: old) {
+                    let oldURL = VirtualCopies.url(old, copy: n), newURL = VirtualCopies.url(dest, copy: n)
+                    for (from, to) in zip(SidecarFiles.all(for: oldURL), SidecarFiles.all(for: newURL))
+                        where LibraryFiles.kind(from) == .file && SidecarFiles.isSafe(from, for: oldURL) && SidecarFiles.isSafe(to, for: newURL)
+                        && LibraryFiles.kind(to) == nil {
+                        try? fm.moveItem(at: from, to: to)
+                    }
                 }
                 done.append(RenameRecord(from: item.from, to: to))
             } catch {

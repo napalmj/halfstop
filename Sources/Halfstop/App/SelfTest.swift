@@ -656,6 +656,56 @@ enum SelfTest {
             check("zoomed in, it shows the part asked for", left.r < 12 && right.r > 50 && right.r < 85, "\(left) … \(right)")
         }
 
+        // Pinching and panning move the frame already drawn: it must land where developing it
+        // again would put it, the right way up. Red runs left to right, green bottom to top.
+        do {
+            let size = CGSize(width: 1200, height: 400)
+            let ctx = CGContext(data: nil, width: 600, height: 300, bitsPerComponent: 8, bytesPerRow: 0, space: Render.sRGB,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            for y in 0..<300 {
+                for x in stride(from: 0, to: 600, by: 2) {
+                    ctx.setFillColor(CGColor(colorSpace: Render.sRGB, components: [CGFloat(x) / 599, CGFloat(y) / 299, 0.2, 1])!)
+                    ctx.fill(CGRect(x: x, y: y, width: 2, height: 1))
+                }
+            }
+            let photo = CIImage(cgImage: ctx.makeImage()!)
+            let bg = CIColor(red: 0, green: 0, blue: 1)
+            func draw(_ z: PreviewZoom, moving: DrawnPhoto?) -> (pixels: [UInt8], drawn: DrawnPhoto?) {
+                guard let tex = Render.device.makeTexture(descriptor: zoomTexDesc), let cb = Render.commandQueue.makeCommandBuffer() else { return ([], nil) }
+                var drawn: DrawnPhoto?
+                if let moving {
+                    PreviewMTKView.encodeMoved([moving], content: photo.extent.size, drawableSize: size, scale: 1, background: bg,
+                                               colorSpace: Render.sRGB, pixelFormat: .bgra8Unorm, commandBuffer: cb, texture: { tex },
+                                               placement: { c, v in z.rect(content: c, in: v) })
+                } else {
+                    PreviewMTKView.encode(photo, drawableSize: size, scale: 1, background: bg, colorSpace: Render.sRGB,
+                                          pixelFormat: .bgra8Unorm, commandBuffer: cb, texture: { tex },
+                                          placement: { c, v in z.rect(content: c, in: v) })
+                    let r = PreviewMTKView.photoRect(content: photo.extent.size, drawableSize: size, scale: 1,
+                                                     placement: { c, v in z.rect(content: c, in: v) })
+                    drawn = DrawnPhoto.copy(of: tex, showing: r, colorSpace: Render.sRGB, commandBuffer: cb)
+                }
+                cb.commit(); cb.waitUntilCompleted()
+                var px = [UInt8](repeating: 0, count: 1200 * 400 * 4)
+                tex.getBytes(&px, bytesPerRow: 1200 * 4, from: MTLRegionMake2D(0, 0, 1200, 400), mipmapLevel: 0)
+                return (px, drawn)
+            }
+            var before = PreviewZoom(); before.scale = 2; before.focus = CGPoint(x: 0.4, y: 0.5)
+            var after = before; after.focus = CGPoint(x: 0.43, y: 0.47)
+            let first = draw(before, moving: nil)
+            let moved = draw(after, moving: first.drawn).pixels
+            let direct = draw(after, moving: nil).pixels
+            // Compare where the first frame covers the second: the middle of the view.
+            var worst = 0
+            for y in stride(from: 80, to: 320, by: 7) {
+                for x in stride(from: 150, to: 1050, by: 11) {
+                    let i = (y * 1200 + x) * 4
+                    for c in 0..<3 { worst = max(worst, abs(Int(moved[i + c]) - Int(direct[i + c]))) }
+                }
+            }
+            check("panning moves the drawn frame where developing again puts it", first.drawn != nil && worst <= 8, "worst \(worst)")
+        }
+
         // Histogram from the drawn frame: a gray ramp (evenly spread sRGB values) must read back flat.
         let rampCtx = CGContext(data: nil, width: 1024, height: 128, bitsPerComponent: 8, bytesPerRow: 0, space: Render.sRGB,
                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -1485,6 +1535,18 @@ enum Snapshot {
             shot("10-trash-warning-window")
             store.trashRequest = nil
             await wait(0.5)
+            // Virtual copies: a black-and-white copy next to its photo, then removing it.
+            if let photo = store.visiblePhotos.first(where: { !$0.adjustments.isDefault }), let copy = store.duplicate([photo]).first {
+                store.edit { $0.saturation = -100 }
+                store.commitPending(copy)
+                await wait(2)
+                shot("10b-virtual-copy")
+                store.requestTrash([copy])
+                await wait(1)
+                shot("10c-remove-copy", sheet: true)
+                store.trashRequest = nil
+                await wait(0.5)
+            }
             // Help window, rendered in its own window.
             let help = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 680), styleMask: [.titled, .fullSizeContentView],
                                 backing: .buffered, defer: false)
@@ -1965,6 +2027,7 @@ enum LibraryTest {
         await scaleChecks(dir: dir.appendingPathComponent("scale"), check: check)
         toleranceChecks(dir: dir.appendingPathComponent("tolerance"), check: check)
         await saveFailureChecks(dir: dir.appendingPathComponent("save-failures"), check: check)
+        await virtualCopyChecks(dir: dir.appendingPathComponent("copies"), check: check)
         print(ok ? "LIBRARY PASSED" : "LIBRARY FAILED")
         return ok
     }
@@ -2105,6 +2168,136 @@ extension LibraryTest {
               && store.photos.contains { $0.url.lastPathComponent == "P9.jpg" }, "\(store.photos.count)")
         check("other folders are left as they were", store.photos.first { $0.ref.folder == yID } === yPhoto
               && store.photos.last?.ref.folder == yID, "")
+    }
+}
+
+// MARK: - Virtual copies
+
+extension LibraryTest {
+    /// Copies have their own edits of the same file, are found again from their sidecars, and go
+    /// on their own (edits only) or with their photo (everything).
+    @MainActor
+    static func virtualCopyChecks(dir: URL, check: (String, Bool, String) -> Void) async {
+        let fm = FileManager.default
+        try? fm.removeItem(at: dir)
+        let folder = dir.appendingPathComponent("Shoot")
+        try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        for i in 0..<3 {
+            if let img = SelfTest.scene(width: 600, height: 400, hue: Double(i) / 3, variant: i) {
+                SelfTest.write(img, to: folder.appendingPathComponent("V\(i).jpg"))
+            }
+        }
+        let fakeTrash = dir.appendingPathComponent("FakeTrash")
+        try? fm.createDirectory(at: fakeTrash, withIntermediateDirectories: true)
+        let realTrash = LibraryStore.trashFile
+        LibraryStore.trashFile = { url in
+            try FileManager.default.moveItem(at: url, to: fakeTrash.appendingPathComponent(UUID().uuidString + "-" + url.lastPathComponent))
+        }
+        defer { LibraryStore.trashFile = realTrash }
+        func exists(_ url: URL) -> Bool { fm.fileExists(atPath: url.path) }
+
+        // The URL scheme and sidecar names.
+        let file = folder.appendingPathComponent("V0.jpg")
+        let two = VirtualCopies.url(file, copy: 2)
+        check("copy URLs carry their number", VirtualCopies.number(two) == 2 && VirtualCopies.file(two) == file
+              && VirtualCopies.number(file) == 0 && VirtualCopies.url(file, copy: 0) == file && two != file, two.absoluteString)
+        check("copy sidecars are named after the photo", SidecarFiles.mainURL(for: two).lastPathComponent == "V0.jpg.copy2.json"
+              && SidecarFiles.historyURL(for: two).lastPathComponent == "V0.jpg.copy2.history.json"
+              && SidecarFiles.mainURL(for: two).deletingLastPathComponent() == SidecarFiles.mainURL(for: file).deletingLastPathComponent(), "")
+        check("sidecar paths map back to copies", LibraryStore.photoURL(forSidecarPath: SidecarFiles.mainURL(for: two).path) == two
+              && LibraryStore.photoURL(forSidecarPath: SidecarFiles.historyURL(for: two).path) == two
+              && LibraryStore.photoURL(forSidecarPath: SidecarFiles.mainURL(for: file).path) == file, "")
+        check("only a photo name takes a copy number", VirtualCopies.split(sidecarStem: "notes.copy2").copy == 0
+              && VirtualCopies.split(sidecarStem: "V0.jpg.copy1").copy == 0 && VirtualCopies.split(sidecarStem: "V0.jpg.copy02").copy == 0
+              && VirtualCopies.split(sidecarStem: "V0.jpg.copy12") == ("V0.jpg", 12), "")
+        check("a copy reads its photo's pixels", ImageSource(url: two, maxPixelSize: 200) != nil
+              && ImageSource.declaredPixelSize(url: two) == CGSize(width: 600, height: 400), "")
+
+        let catalogURL = dir.appendingPathComponent("catalog.json")
+        let store = LibraryStore(catalogURL: catalogURL, watch: false)
+        store.catalog.folders = [CatalogFolder(path: LibraryFiles.canonical(folder))]
+        await withCheckedContinuation { c in store.reload { c.resume() } }
+        guard store.photos.count == 3, let photo = store.photos.first(where: { $0.name == "V0.jpg" }) else {
+            check("copies test library loads", false, "\(store.photos.count)")
+            return
+        }
+        store.select(photo)
+        store.edit { $0.exposure = 0.7 }
+        store.setRating(3)
+        store.flushSaves()
+
+        // Duplicate: copy 2, right after its photo, with its edits, and saved at once.
+        guard let copy = store.duplicate([photo]).first else { check("duplicate makes a copy", false, ""); return }
+        let order = store.visiblePhotos.map(\.url)
+        check("duplicate makes copy 2 right after its photo", copy.copy == 2 && copy.fileURL == photo.fileURL && copy.ref == photo.ref
+              && store.photos.count == 4 && order.firstIndex(of: copy.url) == order.firstIndex(of: photo.url).map { $0 + 1 },
+              order.map { $0.lastPathComponent + ($0.fragment.map { "#" + $0 } ?? "") }.joined(separator: " "))
+        check("the copy starts from the photo's edits and is selected", copy.adjustments.exposure == 0.7 && copy.rating == 3
+              && copy.history.count == 1 && copy.history.first?.label == "Copy of original" && store.currentID == copy.url, "")
+        check("the copy's sidecar is written at once", exists(SidecarFiles.mainURL(for: copy.url)), "")
+        store.edit { $0.exposure = -1 }
+        store.setRating(1)
+        store.flushSaves()
+        check("editing the copy leaves its photo alone", photo.adjustments.exposure == 0.7 && photo.rating == 3
+              && copy.adjustments.exposure == -1 && copy.rating == 1, "")
+        check("the photo shows how many versions it has", store.versions(of: photo).map(\.copy) == [0, 2], "")
+
+        guard let bare = store.duplicate([photo], keepEdits: false).first else { check("duplicate without edits", false, ""); return }
+        store.flushSaves()
+        check("duplicate without edits starts unedited, as copy 3", bare.copy == 3 && bare.adjustments.isDefault && bare.rating == 0
+              && exists(SidecarFiles.mainURL(for: bare.url)), "")
+        guard let copyOfCopy = store.duplicate([copy]).first else { check("duplicate a copy", false, ""); return }
+        store.flushSaves()
+        check("a copy of a copy is the next number, after the last version", copyOfCopy.copy == 4 && copyOfCopy.adjustments.exposure == -1
+              && store.visiblePhotos.firstIndex(of: copyOfCopy) == store.visiblePhotos.firstIndex(of: bare).map { $0 + 1 }
+              && copyOfCopy.history.first?.label == "Copy of copy 2", "")
+
+        // Copies go along with their photo in collections, and export under their own name.
+        let collection = store.createCollection(named: "Picks", with: [photo])!
+        store.source = .collection(collection)
+        check("copies show with their photo in a collection", store.visiblePhotos.map(\.copy) == [0, 2, 3, 4]
+              && store.count(.collection(collection)) == 4, "\(store.visiblePhotos.map(\.copy))")
+        store.source = .all
+        let exports = dir.appendingPathComponent("Exports")
+        try? fm.createDirectory(at: exports, withIntermediateDirectories: true)
+        let original = Exporter.reserveName(for: photo.url, format: .jpeg, in: exports)
+        let copyName = Exporter.reserveName(for: copy.url, format: .jpeg, in: exports)
+        check("a copy exports as <name>-N", original.lastPathComponent == "V0.jpg" && copyName.lastPathComponent == "V0-2.jpg",
+              copyName.lastPathComponent)
+
+        // Found again from their sidecars after a rescan and a reopen.
+        await withCheckedContinuation { c in store.reload { c.resume() } }
+        let reopened = LibraryStore(catalogURL: catalogURL, watch: false)
+        await withCheckedContinuation { c in reopened.reload { c.resume() } }
+        let versions = reopened.photos.filter { $0.fileURL == photo.fileURL }
+        check("copies are found again on reopen, in order, with their own edits", versions.map(\.copy) == [0, 2, 3, 4]
+              && versions[1].adjustments.exposure == -1 && versions[1].rating == 1 && versions[2].adjustments.isDefault
+              && versions[0].adjustments.exposure == 0.7 && store.photos.count == 6, "\(versions.map(\.copy)) of \(store.photos.count)")
+
+        // Removing a copy: only its edits go; its number is free again.
+        let request = TrashRequest(urls: [copy.url], rejectedOnly: false)
+        check("removing a copy is worded as removing", TrashText.title(request) == "Remove this copy?" && TrashText.button(request) == "Remove Copy"
+              && TrashText.menuTitle([copy]) == "Remove Copy…" && TrashText.message(request, photos: store.photos).contains("Copy 2 of “V0.jpg”"),
+              TrashText.message(request, photos: store.photos))
+        let failed = store.moveToTrash([copy.url])
+        check("removing a copy keeps the file and the other versions", failed.isEmpty && exists(photo.fileURL)
+              && !exists(SidecarFiles.mainURL(for: copy.url)) && !exists(SidecarFiles.historyURL(for: copy.url))
+              && store.versions(of: photo).map(\.copy) == [0, 3, 4] && store.photos.count == 5
+              && store.catalog.collections.first { $0.id == collection }?.members == [photo.ref], "\(failed)")
+        check("a removed copy's number is used again", store.duplicate([photo]).first?.copy == 2, "")
+        store.flushSaves()
+
+        // Trashing the photo takes every copy with it.
+        let both = TrashRequest(urls: [photo.url], rejectedOnly: false)
+        check("trashing a photo says its copies go too", TrashText.message(both, photos: store.photos).contains("3 copies go too"),
+              TrashText.message(both, photos: store.photos))
+        let failedAll = store.moveToTrash([photo.url, bare.url])
+        let leftovers = ((try? fm.contentsOfDirectory(atPath: folder.appendingPathComponent(SidecarFiles.folderName).path)) ?? [])
+            .filter { $0.hasPrefix("V0.jpg") }
+        check("trashing a photo takes all its copies", failedAll.isEmpty && !exists(photo.fileURL) && leftovers.isEmpty
+              && !store.photos.contains { $0.fileURL == photo.fileURL } && store.photos.count == 2, "\(leftovers)")
+        await withCheckedContinuation { c in store.reload { c.resume() } }
+        check("and they stay gone after a rescan", store.photos.count == 2, "\(store.photos.count)")
     }
 }
 

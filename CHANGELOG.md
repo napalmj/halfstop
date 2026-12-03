@@ -17,6 +17,13 @@ All notable changes to Halfstop are listed here. The format follows
   drags low-key, high-key or night photos toward middle gray.
 
 ### Added
+- Virtual copies: **Photo ▸ Duplicate** (⌘D, also in the library's right-click menu) makes another
+  version of a photo with its own edits, rating, flag, history and snapshots, reading the same file,
+  so no disk space goes to pixels. **Duplicate Without Edits** (⌥⌘D) starts it from the unedited photo.
+  Copies sit right after their photo with a "Copy 2" tag; the photo shows how many versions it has.
+  They go along with their photo in collections, and export as `<name>-2.jpg`. Removing a copy only
+  takes its edits (to the Trash); trashing the photo takes its copies too. Each copy's edits are in
+  `.halfstop/<name>.copy2.json`, which is how the library finds it again.
 - Whiten teeth: when a photo has an open-mouthed face, the Quick panel shows a Portrait section with
   one slider that takes the yellow out of the teeth and lifts them a little, plus Show mask. It drives
   a new automatic Teeth mask (Apple Vision face landmarks, narrowed to bright, not-red pixels so lips,

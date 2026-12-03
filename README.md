@@ -42,6 +42,7 @@ touches a photo file's name is the optional rename on import, which is off by de
   picked color. **Whiten teeth** in the Quick panel takes the yellow out of smiles with one slider.
 - **Crop and straighten** with aspect presets.
 - **Edit history.** Every edit is a named step you can return to, plus named snapshots. Saved per photo.
+- **Virtual copies.** Duplicate a photo (⌘D) to keep several versions with their own edits, without copying the file.
 - **Presets, copy/paste settings, undo/redo.**
 - **Export** to JPEG, HEIC or 16-bit TIFF.
 - **RAW support** through Core Image: whatever macOS can decode (DNG, CR2/CR3, NEF, ARW, RAF, ORF and more).

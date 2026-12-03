@@ -109,13 +109,21 @@ final class Photo: Identifiable, Hashable {
     var historyIndex: Int
     var snapshots: [EditSnapshot]
 
+    /// 0 for the photo itself; N ≥ 2 for its virtual copy N (see `VirtualCopies`).
+    let copy: Int
+    /// The image file, without a copy's `#copyN` (for Finder and anything outside the app).
+    let fileURL: URL
+
     var id: URL { url }
-    var name: String { url.lastPathComponent }
+    var name: String { fileURL.lastPathComponent }
+    var isCopy: Bool { copy != 0 }
     var isRAW: Bool { ImageFormats.raw.contains(url.pathExtension.lowercased()) }
 
     init(url: URL, ref: PhotoRef, sidecar: Sidecar) {
         self.url = url
         self.ref = ref
+        self.copy = VirtualCopies.number(url)
+        self.fileURL = VirtualCopies.file(url)
         self.rating = sidecar.rating
         self.flag = sidecar.flag
         self.adjustments = sidecar.adjustments

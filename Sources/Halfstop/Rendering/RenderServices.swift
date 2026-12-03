@@ -410,7 +410,9 @@ enum Exporter {
     /// running side by side never pick the same one.
     static func reserveName(for photo: URL, format: ExportFormat, in folder: URL) -> URL {
         nameLock.lock(); defer { nameLock.unlock() }
-        let stem = photo.deletingPathExtension().lastPathComponent
+        // A virtual copy exports as `<name>-N`, so it doesn't take its original's name.
+        let copy = VirtualCopies.number(photo)
+        let stem = VirtualCopies.file(photo).deletingPathExtension().lastPathComponent + (copy >= 2 ? "-\(copy)" : "")
         var dest = folder.appendingPathComponent(stem).appendingPathExtension(format.fileExtension)
         var n = 1
         while FileManager.default.fileExists(atPath: dest.path) {
@@ -424,7 +426,7 @@ enum Exporter {
     /// The original's metadata, minus what no longer applies to the developed pixels
     /// (orientation is baked in; size and color profile are the export's own).
     static func metadata(of url: URL, stripLocation: Bool) -> [String: Any] {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+        guard let src = CGImageSourceCreateWithURL(VirtualCopies.file(url) as CFURL, nil),
               var props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any] else { return [:] }
         for key in [kCGImagePropertyOrientation, kCGImagePropertyPixelWidth, kCGImagePropertyPixelHeight,
                     kCGImagePropertyDepth, kCGImagePropertyColorModel, kCGImagePropertyProfileName,

@@ -118,6 +118,9 @@ private struct GridCell: View {
         selected ? store.visiblePhotos.filter { store.selection.contains($0.url) } : [photo]
     }
 
+    /// The photo and its virtual copies, counted on the photo itself.
+    private var versionCount: Int { photo.isCopy ? 0 : store.versions(of: photo).count }
+
     var body: some View {
         VStack(spacing: 6) {
             ThumbnailView(photo: photo)
@@ -133,14 +136,21 @@ private struct GridCell: View {
                     if !photo.adjustments.isDefault { EditedBadge().padding(12) }
                 }
                 .overlay(alignment: .topLeading) {
-                    if store.failedSaves[photo.url] != nil { UnsavedDot().padding(14) }
+                    HStack(spacing: 6) {
+                        if versionCount > 1 { VersionsBadge(count: versionCount) }
+                        if store.failedSaves[photo.url] != nil { UnsavedDot() }
+                    }
+                    .padding(12)
                 }
                 .opacity(photo.flag == .reject ? 0.35 : 1)
-            Text(photo.name)
-                .font(.system(size: 10.5))
-                .foregroundStyle(Theme.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
+            HStack(spacing: 4) {
+                Text(photo.name)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if photo.isCopy { CopyChip(number: photo.copy) }
+            }
+            .font(.system(size: 10.5))
+            .foregroundStyle(Theme.secondary)
         }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
@@ -152,7 +162,7 @@ private struct GridCell: View {
                 store.select(photo, extend: flags.contains(.shift), toggle: flags.contains(.command))
             }
         }
-        .draggable(photo.url) {
+        .draggable(photo.fileURL) {
             ThumbnailView(photo: photo, maxSize: 200)
                 .frame(width: 120, height: 80)
                 .overlay(alignment: .topTrailing) {
@@ -167,6 +177,10 @@ private struct GridCell: View {
         }
         .contextMenu {
             Button("Edit") { store.open(photo) }
+            Button(contextTargets.count > 1 ? "Duplicate \(contextTargets.count) Photos" : "Duplicate") {
+                store.duplicate(contextTargets)
+            }
+            Button("Duplicate Without Edits") { store.duplicate(contextTargets, keepEdits: false) }
             Menu("Add to collection") {
                 ForEach(store.catalog.collections) { c in
                     Button(c.name) { store.addToCollection(c.id, contextTargets) }
@@ -187,12 +201,47 @@ private struct GridCell: View {
             Button("Pick") { store.select(photo); store.setFlag(.pick) }
             Button("Reject") { store.select(photo); store.setFlag(.reject) }
             Divider()
-            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([photo.url]) }
+            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([photo.fileURL]) }
             Divider()
-            Button(contextTargets.count > 1 ? "Move \(contextTargets.count) Photos to Trash…" : "Move to Trash…", role: .destructive) {
+            Button(TrashText.menuTitle(contextTargets), role: .destructive) {
                 store.requestTrash(contextTargets)
             }
         }
+    }
+}
+
+/// Names a virtual copy next to its file name: "Copy 2".
+struct CopyChip: View {
+    let number: Int
+
+    var body: some View {
+        Text("Copy \(number)")
+            .font(.system(size: 9.5, weight: .medium))
+            .foregroundStyle(Theme.text)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .background(Theme.panelRaised, in: RoundedRectangle(cornerRadius: 3))
+            .fixedSize()
+            .help("Virtual copy \(number): its own edits of the same photo file")
+    }
+}
+
+/// On a photo with virtual copies: how many versions of it there are.
+struct VersionsBadge: View {
+    let count: Int
+    var compact = false
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Image(systemName: "square.on.square")
+            Text("\(count)")
+        }
+        .font(.system(size: compact ? 8.5 : 10, weight: .semibold))
+        .foregroundStyle(.white)
+        .padding(.horizontal, compact ? 3 : 5)
+        .padding(.vertical, compact ? 1 : 2)
+        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 4))
+        .help("\(count) versions of this photo (it and its copies)")
     }
 }
 

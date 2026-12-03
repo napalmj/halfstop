@@ -91,14 +91,17 @@ final class LibraryStore {
     /// Kept in the chosen sort order (see `sorted`); assign through `sorted(_:)` when replacing.
     var photos: [Photo] = [] {
         didSet {
-            photoPosition = Dictionary(photos.enumerated().map { ($1.ref, $0) }, uniquingKeysWith: { a, _ in a })
-            photoByRef = Dictionary(photos.map { ($0.ref, $0) }, uniquingKeysWith: { a, _ in a })
+            photoPosition = Dictionary(photos.enumerated().map { ($1.url, $0) }, uniquingKeysWith: { a, _ in a })
+            // A photo first, then its virtual copies in number order.
+            photoByRef = Dictionary(grouping: photos, by: \.ref).mapValues { $0.sorted { $0.copy < $1.copy } }
             photoByURL = Dictionary(photos.map { ($0.url, $0) }, uniquingKeysWith: { a, _ in a })
         }
     }
-    @ObservationIgnored private var photoByRef: [PhotoRef: Photo] = [:]
+    /// A photo and its virtual copies, which share its reference (collections and the last
+    /// import list photos by reference, so copies go along with their photo).
+    @ObservationIgnored private var photoByRef: [PhotoRef: [Photo]] = [:]
     /// Index in `photos`, to put collections in the same order.
-    @ObservationIgnored private var photoPosition: [PhotoRef: Int] = [:]
+    @ObservationIgnored private var photoPosition: [URL: Int] = [:]
     /// Position of each photo in the last folder scan (folders in turn, Finder path order).
     @ObservationIgnored private var scanOrder: [URL: Int] = [:]
     var sortOrder = SortOrder(rawValue: UserDefaults.standard.string(forKey: "sortOrder") ?? "") ?? .folder {
@@ -318,18 +321,18 @@ final class LibraryStore {
         case .all:
             photos
         case .lastImport:
-            inSortOrder((catalog.lastImport?.refs ?? []).compactMap { photoByRef[$0] })
+            inSortOrder((catalog.lastImport?.refs ?? []).flatMap { photoByRef[$0] ?? [] })
         case .folder(let id):
             photos.filter { $0.ref.folder == id }
         case .collection(let id):
-            inSortOrder((catalog.collections.first { $0.id == id }?.members ?? []).compactMap { photoByRef[$0] })
+            inSortOrder((catalog.collections.first { $0.id == id }?.members ?? []).flatMap { photoByRef[$0] ?? [] })
         }
     }
 
     /// Collections keep the order photos were added in, unless a sort is chosen.
     private func inSortOrder(_ list: [Photo]) -> [Photo] {
         guard sortOrder != .folder || sortDescending else { return list }
-        return list.sorted { (photoPosition[$0.ref] ?? 0) < (photoPosition[$1.ref] ?? 0) }
+        return list.sorted { (photoPosition[$0.url] ?? 0) < (photoPosition[$1.url] ?? 0) }
     }
 
     /// `list` in the chosen order. Done once per reload or sort change rather than on every
@@ -344,7 +347,11 @@ final class LibraryStore {
             let fa = folderRank[a.ref.folder] ?? 0, fb = folderRank[b.ref.folder] ?? 0
             if fa != fb { return fa < fb }
             if sortOrder == .folder, let ra = scanRank[a.url], let rb = scanRank[b.url] { return ra < rb }
-            return pathKeys[a.url]!.localizedStandardCompare(pathKeys[b.url]!) == .orderedAscending
+            switch pathKeys[a.url]!.localizedStandardCompare(pathKeys[b.url]!) {
+            case .orderedAscending: return true
+            case .orderedDescending: return false
+            case .orderedSame: return a.copy < b.copy   // a photo, then its virtual copies
+            }
         }
         var out: [Photo]
         switch sortOrder {
@@ -405,9 +412,9 @@ final class LibraryStore {
     func count(_ source: LibrarySource) -> Int {
         switch source {
         case .all: photos.count
-        case .lastImport: (catalog.lastImport?.refs ?? []).filter { photoByRef[$0] != nil }.count
+        case .lastImport: (catalog.lastImport?.refs ?? []).reduce(0) { $0 + (photoByRef[$1]?.count ?? 0) }
         case .folder(let id): photos.filter { $0.ref.folder == id }.count
-        case .collection(let id): (catalog.collections.first { $0.id == id }?.members ?? []).filter { photoByRef[$0] != nil }.count
+        case .collection(let id): (catalog.collections.first { $0.id == id }?.members ?? []).reduce(0) { $0 + (photoByRef[$1]?.count ?? 0) }
         }
     }
 
@@ -528,12 +535,24 @@ final class LibraryStore {
     nonisolated static func scanCatalog(_ catalog: Catalog, known: Set<URL>, only: Set<UUID>? = nil) -> [ScannedPhoto] {
         var seen = Set<String>()
         var entries: [(url: URL, ref: PhotoRef)] = []
+        // Virtual copies found by their sidecars, read once per folder of photos.
+        var copiesByDir: [String: [String: [Int]]] = [:]
+        func copies(of url: URL) -> [Int] {
+            let dir = url.deletingLastPathComponent()
+            if copiesByDir[dir.path] == nil {
+                let sidecars = dir.appendingPathComponent(SidecarFiles.folderName, isDirectory: true)
+                copiesByDir[dir.path] = LibraryFiles.kind(sidecars) == .directory ? VirtualCopies.copies(inSidecarFolder: sidecars) : [:]
+            }
+            return copiesByDir[dir.path]?[url.lastPathComponent] ?? []
+        }
         for folder in catalog.folders where folder.exists && (only?.contains(folder.id) ?? true) {
             LibraryFiles.recoverInterruptedRenames(in: folder.url, recursive: folder.includeSubfolders)
             for rel in LibraryFiles.enumerate(folder.url, recursive: folder.includeSubfolders) where !folder.excluded.contains(rel) {
                 let url = URL(fileURLWithPath: folder.path).appendingPathComponent(rel)
                 guard seen.insert(url.path).inserted else { continue }
-                entries.append((url, PhotoRef(folder: folder.id, path: rel)))
+                let ref = PhotoRef(folder: folder.id, path: rel)
+                entries.append((url, ref))
+                for n in copies(of: url) { entries.append((VirtualCopies.url(url, copy: n), ref)) }
             }
         }
         // Sidecars for photos not loaded yet, read in parallel (JSON decoding dominates a first scan).
@@ -568,8 +587,9 @@ final class LibraryStore {
     @ObservationIgnored private var fingerprinting = false
     private func backfillFingerprints() {
         guard !fingerprinting else { return }
-        let needPrint = photos.filter { catalog.fingerprints[$0.ref.key] == nil }.map { ($0.ref.key, $0.url) }
-        let needDate = photos.filter { catalog.captureDates[$0.ref.key] == nil }.map { ($0.ref.key, $0.url) }
+        let files = photos.filter { !$0.isCopy }
+        let needPrint = files.filter { catalog.fingerprints[$0.ref.key] == nil }.map { ($0.ref.key, $0.url) }
+        let needDate = files.filter { catalog.captureDates[$0.ref.key] == nil }.map { ($0.ref.key, $0.url) }
         guard !needPrint.isEmpty || !needDate.isEmpty else { return }
         fingerprinting = true
         Task.detached(priority: .utility) {
@@ -1052,19 +1072,45 @@ final class LibraryStore {
         var moved: [Photo] = []
         var failed: [String] = []
         let fm = FileManager.default
-        for p in items {
-            // Don't let a pending save or history step recreate the sidecar afterwards.
+        /// Don't let a pending save or history step recreate the sidecar afterwards.
+        func stopSaving(_ p: Photo) {
             pendingSaves[p.url]?.cancel(); pendingSaves[p.url] = nil; pendingTokens[p.url] = nil; historyDirty.remove(p.url)
             pendingCommits[p.url]?.cancel(); pendingCommits[p.url] = nil
             sync.forget(p.url)
+        }
+        func trashSidecars(of url: URL) throws {
+            for sidecar in SidecarFiles.all(for: url) where fm.fileExists(atPath: sidecar.path) && SidecarFiles.isSafe(sidecar, for: url) {
+                try Self.trashFile(sidecar)
+            }
+        }
+        // A photo's file goes with all its copies, so a copy picked along with its photo is done with it.
+        let trashedFiles = Set(items.filter { !$0.isCopy }.map(\.fileURL))
+        for p in items where !(p.isCopy && trashedFiles.contains(p.fileURL)) {
+            if p.isCopy {
+                // Only the copy's edits go (to the Trash, where Finder can put them back); the file stays.
+                stopSaving(p)
+                do {
+                    try trashSidecars(of: p.url)
+                    moved.append(p)
+                } catch {
+                    failed.append("\(p.name) (copy \(p.copy))")
+                }
+                continue
+            }
+            let copies = (photoByRef[p.ref] ?? []).filter { $0.isCopy && $0.fileURL == p.fileURL }
+            stopSaving(p)
+            copies.forEach(stopSaving)
             do {
-                try Self.trashFile(p.url)
-                for sidecar in SidecarFiles.all(for: p.url) where fm.fileExists(atPath: sidecar.path) && SidecarFiles.isSafe(sidecar, for: p.url) {
-                    try? Self.trashFile(sidecar)
+                try Self.trashFile(p.fileURL)
+                // Copies not loaded (yet) are found on disk too.
+                let numbers = Set(copies.map(\.copy)).union(VirtualCopies.copies(of: p.fileURL))
+                for url in [p.url] + numbers.sorted().map({ VirtualCopies.url(p.fileURL, copy: $0) }) {
+                    try? trashSidecars(of: url)
                 }
                 moved.append(p)
+                moved += copies
             } catch {
-                failed.append(p.url.lastPathComponent)
+                failed.append(p.name)
             }
         }
         unsavedCount = pendingSaves.count
@@ -1072,9 +1118,11 @@ final class LibraryStore {
         let trashed = Set(moved.map(\.url))
         forgetFailedSaves { trashed.contains($0) }
 
-        catalog.forget(Set(moved.map(\.ref)))
+        // Copies share their photo's reference, so it's only forgotten with the photo itself.
+        let originals = moved.filter { !$0.isCopy }
+        catalog.forget(Set(originals.map(\.ref)))
         saveCatalog()
-        for p in moved { styleModel.remove(p.ref.key) }
+        for p in originals { styleModel.remove(p.ref.key) }
         updateStyleActive()
         let gone = Set(moved.map(\.url))
         photos.removeAll { gone.contains($0.url) }
@@ -1094,6 +1142,67 @@ final class LibraryStore {
         }
         if photos.isEmpty || currentID == nil { mode = .library }
         return failed
+    }
+
+    // MARK: - Virtual copies
+
+    /// ⌘D: a virtual copy of each photo, placed after that photo's last version and selected.
+    /// With `keepEdits` the copy starts from the photo's current edits, rating and flag; without
+    /// (⌥⌘D) from the unedited photo. Its sidecar is written at once, since that file is what
+    /// makes the copy exist. Returns the copies made.
+    @discardableResult
+    func duplicate(_ items: [Photo], keepEdits: Bool = true) -> [Photo] {
+        guard !items.isEmpty else { return [] }
+        var list = photos
+        var order = scanOrder.sorted { $0.value < $1.value }.map(\.key)
+        var made: [Photo] = []
+        var problem: String?
+        for p in items {
+            commitPending(p)
+            // Numbers in use: loaded versions, and any copy on disk the library hasn't loaded yet.
+            let used = list.filter { $0.fileURL == p.fileURL }.map(\.copy) + VirtualCopies.copies(of: p.fileURL)
+            let url = VirtualCopies.url(p.fileURL, copy: VirtualCopies.nextNumber(after: used))
+            var sidecar = Sidecar()
+            if keepEdits {
+                sidecar.adjustments = p.adjustments
+                sidecar.rating = p.rating
+                sidecar.flag = p.flag
+            }
+            let label = keepEdits ? (p.isCopy ? "Copy of copy \(p.copy)" : "Copy of original") : "Original"
+            sidecar.history = [HistoryStep(label: label, adjustments: sidecar.adjustments)]
+            sidecar.historyIndex = 0
+            switch sync.save(sidecar, for: url, history: true, epoch: sync.epoch(url)) {
+            case .saved: break
+            case .failed(let error): problem = Self.describeSaveError(error); continue
+            case .changedOnDisk, .superseded: problem = "A copy with that number appeared on disk; try again"; continue
+            }
+            let copy = Photo(url: url, ref: p.ref, sidecar: sidecar)
+            let last = list.lastIndex { $0.fileURL == p.fileURL } ?? list.count - 1
+            list.insert(copy, at: last + 1)
+            if let at = order.lastIndex(where: { VirtualCopies.file($0) == p.fileURL }) {
+                order.insert(url, at: at + 1)
+            } else {
+                order.append(url)
+            }
+            made.append(copy)
+        }
+        if let problem { showHint("Couldn’t make a copy: \(problem)") }
+        guard !made.isEmpty else { return [] }
+        scanOrder = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        photos = sorted(list)
+        sync.keep(only: Set(photos.map(\.url)))
+        // The new copies, so they can be edited right away (they may be hidden by a filter).
+        if let first = made.first, visiblePhotos.contains(first) {
+            select(first)
+            selection = Set(made.map(\.url)).intersection(visiblePhotos.map(\.url))
+        }
+        if made.count == 1, !visiblePhotos.contains(made[0]) { showHint("Copy made; the current filter hides it") }
+        return made
+    }
+
+    /// All versions of a photo's file: the photo itself, then its virtual copies.
+    func versions(of photo: Photo) -> [Photo] {
+        (photoByRef[photo.ref] ?? []).filter { $0.fileURL == photo.fileURL }
     }
 
     // MARK: - Culling
@@ -1712,7 +1821,8 @@ struct TrashRequest: Identifiable {
 // MARK: - Changes made outside the app
 
 extension LibraryStore {
-    /// The photo a sidecar file belongs to: `<folder>/.halfstop/<name>.json` or `.history.json`.
+    /// The photo a sidecar file belongs to: `<folder>/.halfstop/<name>.json` or `.history.json`
+    /// (`<name>.copyN.json` for a virtual copy, whose URL ends in `#copyN`).
     nonisolated static func photoURL(forSidecarPath path: String) -> URL? {
         let url = URL(fileURLWithPath: path)
         let dir = url.deletingLastPathComponent()
@@ -1727,12 +1837,23 @@ extension LibraryStore {
             return nil
         }
         guard !name.isEmpty, !name.hasPrefix(".") else { return nil }
-        return dir.deletingLastPathComponent().appendingPathComponent(name)
+        let (photoName, copy) = VirtualCopies.split(sidecarStem: name)
+        return VirtualCopies.url(dir.deletingLastPathComponent().appendingPathComponent(photoName), copy: copy)
     }
 
     /// FSEvents saw sidecar files change: look for changes made outside the app, in the background.
+    /// A copy made or removed outside the app (in another Halfstop, or put back from the Trash)
+    /// rescans its folder instead.
     func sidecarsChanged(_ paths: [String]) {
-        let urls = Set(paths.compactMap(Self.photoURL(forSidecarPath:)).filter { photoByURL[$0] != nil })
+        let changed = Set(paths.compactMap(Self.photoURL(forSidecarPath:)))
+        var rescan: [String] = []
+        for url in changed where VirtualCopies.number(url) != 0 {
+            let loaded = photoByURL[url] != nil
+            let onDisk = LibraryFiles.kind(SidecarFiles.mainURL(for: url)) == .file
+            if loaded != onDisk && photoByURL[VirtualCopies.file(url)] != nil { rescan.append(VirtualCopies.file(url).path) }
+        }
+        if !rescan.isEmpty { scheduleReload(changed: rescan) }
+        let urls = changed.filter { photoByURL[$0] != nil }
         guard !urls.isEmpty else { return }
         Task { await checkSidecars(urls) }
     }
@@ -1811,7 +1932,7 @@ extension LibraryStore {
         styleModel.removeAll()
         if learnFromEdits {
             // A photo whose current step came from the `halfstop` command isn't an edit by hand.
-            for p in photos where !p.atCommandLineStep {
+            for p in photos where !p.atCommandLineStep && !p.isCopy {
                 if let sample = catalog.styleSamples[p.ref.key] { styleModel.update(p.ref.key, sample: sample, adjustments: p.adjustments) }
             }
         }
@@ -1820,7 +1941,8 @@ extension LibraryStore {
 
     /// After the photo's edits were reloaded from disk: its entry follows them, without measuring.
     func refreshStyleEntry(_ photo: Photo) {
-        guard learnFromEdits else { return }
+        // Copies share their photo's entry; only the photo itself is learned from.
+        guard learnFromEdits, !photo.isCopy else { return }
         if photo.atCommandLineStep {
             styleModel.remove(photo.ref.key)
         } else {
@@ -1837,7 +1959,7 @@ extension LibraryStore {
     /// After a history step (or undo/redo): updates the photo's entry, and if it's edited by hand
     /// but has no current sample, measures one in the background shortly after.
     func noteEdited(_ photo: Photo) {
-        guard learnFromEdits else { return }
+        guard learnFromEdits, !photo.isCopy else { return }
         // Undo or redo onto a step made by the `halfstop` command: not an edit by hand.
         guard !photo.atCommandLineStep else {
             refreshStyleEntry(photo)

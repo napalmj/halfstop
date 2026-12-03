@@ -148,7 +148,9 @@ private struct PortraitSection: View {
         let _ = renderer.generation
         let mask = store.teethMask
         let found = url.flatMap { TeethDetector.shared.mouths($0) } ?? []
-        Group {
+        // A VStack, not a Group: a task on an empty Group never runs, and detection must start
+        // while the section is still hidden.
+        VStack(spacing: 0) {
             if mask != nil || !found.isEmpty {
                 let whiten = mask?.whiten ?? 0
                 PanelSection(title: "Portrait", expanded: $expanded, isModified: whiten > 0, onReset: {

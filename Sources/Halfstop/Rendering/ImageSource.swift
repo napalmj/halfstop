@@ -37,7 +37,7 @@ final class ImageSource {
 
     /// Width × height as the file's header declares them, without decoding; nil if unreadable.
     static func declaredPixelCount(url: URL) -> Double? {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+        guard let src = CGImageSourceCreateWithURL(VirtualCopies.file(url) as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
               let w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
               let h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue else { return nil }
@@ -46,7 +46,7 @@ final class ImageSource {
 
     /// Oriented width × height as the file's header declares them, without decoding; nil if unreadable.
     static func declaredPixelSize(url: URL) -> CGSize? {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+        guard let src = CGImageSourceCreateWithURL(VirtualCopies.file(url) as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
               let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
               let w = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
               let h = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue, w > 0, h > 0 else { return nil }
@@ -58,9 +58,11 @@ final class ImageSource {
     /// (refused above `maxFullSizePixels`).
     init?(url: URL, maxPixelSize: CGFloat?) {
         self.url = url
+        // A virtual copy reads its photo's file.
+        let file = VirtualCopies.file(url)
         if maxPixelSize == nil, let n = ImageSource.declaredPixelCount(url: url), n > Double(ImageSource.maxFullSizePixels) { return nil }
         let ext = url.pathExtension.lowercased()
-        if ImageFormats.raw.contains(ext), let raw = CIRAWFilter(imageURL: url) {
+        if ImageFormats.raw.contains(ext), let raw = CIRAWFilter(imageURL: file) {
             if let maxPixelSize {
                 let native = raw.nativeSize
                 let longEdge = max(native.width, native.height)
@@ -80,9 +82,9 @@ final class ImageSource {
         } else {
             let image: CIImage?
             if let maxPixelSize {
-                image = ImageSource.downsampled(url: url, maxPixelSize: maxPixelSize).map { CIImage(cgImage: $0) }
+                image = ImageSource.downsampled(url: file, maxPixelSize: maxPixelSize).map { CIImage(cgImage: $0) }
             } else {
-                image = CIImage(contentsOf: url, options: [.applyOrientationProperty: true])
+                image = CIImage(contentsOf: file, options: [.applyOrientationProperty: true])
             }
             guard let image else { return nil }
             let normalized = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
@@ -375,7 +377,7 @@ final class ImageSource {
     // MARK: - Thumbnails
 
     static func downsampled(url: URL, maxPixelSize: CGFloat, preferEmbedded: Bool = false) -> CGImage? {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        guard let src = CGImageSourceCreateWithURL(VirtualCopies.file(url) as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         var opts: [CFString: Any] = [
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
             kCGImageSourceCreateThumbnailWithTransform: true,

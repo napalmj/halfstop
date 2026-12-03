@@ -30,9 +30,6 @@ private struct PreviewToken: Hashable {
     let geometry: String
     let overlay: UUID?
     let generation: Int
-    let zoomScale: CGFloat
-    let zoomX: CGFloat
-    let zoomY: CGFloat
 }
 
 struct PreviewArea: View {
@@ -112,15 +109,16 @@ struct PreviewArea: View {
         let zoom = store.isCropping ? PreviewZoom() : store.zoom
         let detail = zoom.isZoomed ? renderer.detailSource(for: url) : nil
         let token = PreviewToken(url: url, revision: photo.revision, before: store.showBefore, clipping: clipping,
-                                 geometry: "\(mode)", overlay: overlayID, generation: renderer.generation,
-                                 zoomScale: zoom.scale, zoomX: zoom.focus.x, zoomY: zoom.focus.y)
+                                 geometry: "\(mode)", overlay: overlayID, generation: renderer.generation)
 
         PreviewImageView(
             token: token,
-            provider: { drawable, scale in
-                (detail ?? renderer.source(for: url)).map {
+            // Zooming and panning move what's drawn, and develop again only once they rest.
+            placementToken: [zoom.scale, zoom.focus.x, zoom.focus.y],
+            provider: { drawable, scale, atFit in
+                ((atFit ? nil : detail) ?? renderer.source(for: url)).map {
                     let img = PreviewRenderer.previewImage($0, shown, geometry: mode, overlayMask: overlayID,
-                                                           drawableSize: drawable, scale: scale, zoom: zoom.scale)
+                                                           drawableSize: drawable, scale: scale, zoom: atFit ? 1 : zoom.scale)
                     return clipping ? ClippingOverlay.apply(img) : img
                 }
             },
@@ -525,6 +523,17 @@ private struct FilmstripCell: View {
             .overlay(alignment: .bottomLeading) { StarsBadge(rating: photo.rating, size: 7) }
             .overlay(alignment: .topTrailing) {
                 if !photo.adjustments.isDefault { EditedBadge(compact: true).padding(3) }
+            }
+            .overlay(alignment: .topLeading) {
+                if photo.isCopy {
+                    Text("\(photo.copy)")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 3)
+                        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 3))
+                        .padding(3)
+                        .help("Copy \(photo.copy)")
+                }
             }
             .contentShape(Rectangle())
             .onTapGesture {

@@ -41,6 +41,14 @@ The sidebar lists **All photos**, **Last import**, your **Folders** and your **C
 - **Collections** are manual groups of photos. Create one in the sidebar, then drag photos onto it, or
   make it the target and press **B** to add the selection. A photo can be in many collections, and
   removing it from one (Delete while viewing the collection) does not delete the file.
+- **Virtual copies** let you keep more than one version of a photo, say a color one and a black and
+  white one. **Photo ▸ Duplicate** (**⌘D**, or right-click ▸ Duplicate) adds a copy right after the
+  photo, starting from its current edits, rating and flag; **Duplicate Without Edits** (**⌥⌘D**)
+  starts from the unedited photo. A copy has its own edits, history and snapshots but reads the same
+  file, so it takes no extra space. Copies show a **Copy 2** tag under their thumbnail, and the photo
+  itself shows how many versions it has. They go along with their photo into collections and export
+  as `<name>-2.jpg`. **⌘⌫** on a copy reads **Remove Copy…**: only that copy's edits go, never the
+  photo. Trashing the photo itself takes its copies with it.
 
 ## Editing
 
@@ -364,6 +372,7 @@ the `.halfstop` folder too if you want to keep its edits.
 ## Where Halfstop keeps things
 
 - Edits, ratings and flags: `<photo folder>/.halfstop/<filename>.json`; edit history: `<filename>.history.json` next to it
+- Virtual copies: `<filename>.copy2.json` (and `.copy2.history.json`), one pair per copy, next to the photo's own. Deleting one removes that copy
 - Library index (folders, collections, what ✦ Auto learned from your edits): `~/Library/Application Support/Halfstop/catalog.json`
 - Presets: `~/Library/Application Support/Halfstop/presets.json`
 

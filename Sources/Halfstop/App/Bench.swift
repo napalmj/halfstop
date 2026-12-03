@@ -104,6 +104,45 @@ enum Bench {
             zoomed("100% zoom, sharpen + NR drag") { n in
                 var a = Adjustments(); a.sharpening = Double(20 + n); a.noiseReduction = 30; return a
             }
+            // A pinch from fit to 100% and back on an edited photo: what each frame of the gesture
+            // costs, developing every frame versus moving what's already drawn (as the editor does).
+            do {
+                var a = Adjustments(); a.highlights = -40; a.shadows = 30; a.clarity = 20; a.sharpening = 40
+                let steps = (0..<frames).map { n -> CGFloat in
+                    let t = CGFloat(n) / CGFloat(frames - 1)
+                    return 1 + (zoom.scale - 1) * (t < 0.5 ? t * 2 : (1 - t) * 2)
+                }
+                func at(_ s: CGFloat) -> PreviewZoom { var z = PreviewZoom(); z.scale = s; z.focus = CGPoint(x: 0.4, y: 0.45); return z }
+                var total: [Double] = []
+                for s in steps { total.append(frame(at(s).isZoomed ? full : src, a, tex: tex, histogram: false, zoom: at(s)).1) }
+                print("  " + "pinch, developing every frame".padding(toLength: 34, withPad: " ", startingAt: 0)
+                      + String(format: "frame %7.2f ms   worst %7.2f ms", median(total), total.max() ?? 0))
+                // Moving: the fit frame, drawn once, then placed at each zoom.
+                let img = PreviewRenderer.previewImage(src, a, geometry: .full, overlayMask: nil, drawableSize: drawable, scale: 2)
+                if let cb = Render.commandQueue.makeCommandBuffer() {
+                    PreviewMTKView.encode(img, drawableSize: drawable, scale: 2, background: CIColor(red: 0, green: 0, blue: 0),
+                                          colorSpace: Render.displayP3, pixelFormat: .bgra8Unorm, commandBuffer: cb, texture: { tex })
+                    let r = PreviewMTKView.photoRect(content: img.extent.size, drawableSize: drawable, scale: 2, placement: nil)
+                    let drawn = DrawnPhoto.copy(of: tex, showing: r, colorSpace: Render.displayP3, commandBuffer: cb)
+                    cb.commit(); cb.waitUntilCompleted()
+                    if let drawn {
+                        total = []
+                        for s in steps {
+                            let z = at(s)
+                            let t0 = CACurrentMediaTime()
+                            guard let cb = Render.commandQueue.makeCommandBuffer() else { break }
+                            PreviewMTKView.encodeMoved([drawn], content: img.extent.size, drawableSize: drawable, scale: 2,
+                                                       background: CIColor(red: 0, green: 0, blue: 0), colorSpace: Render.displayP3,
+                                                       pixelFormat: .bgra8Unorm, commandBuffer: cb, texture: { tex },
+                                                       placement: { c, v in z.rect(content: c, in: v) })
+                            cb.commit(); cb.waitUntilCompleted()
+                            total.append((CACurrentMediaTime() - t0) * 1000)
+                        }
+                        print("  " + "pinch, moving the drawn frame".padding(toLength: 34, withPad: " ", startingAt: 0)
+                              + String(format: "frame %7.2f ms   worst %7.2f ms", median(total), total.max() ?? 0))
+                    }
+                }
+            }
             var t = CACurrentMediaTime()
             _ = ImageSource(url: url, maxPixelSize: nil).map { frame($0, Adjustments(), tex: tex, histogram: false, zoom: zoom) }
             t = CACurrentMediaTime() - t
