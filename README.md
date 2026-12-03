@@ -28,16 +28,21 @@ touches a photo file's name is the optional rename on import, which is off by de
   protect skin tones. Tone and WB do just those, and Auto straighten levels a tilted horizon.
 - **Learns your style.** With Learn from my edits (on by default), ✦ Auto adapts to how you finish
   similar photos once you have edited 20, from your own edits only and entirely on your Mac.
-- **Command-line tool.** `halfstop info`, `set`, `auto`, `straighten`, `undo` and `render` read
+- **Themes.** One-click looks (Cinematic, Golden hour, Vintage, Film, Moody, Bright and airy,
+  Black and white) that read each photo first: where the light comes from, the faces and how bright
+  the scene is. Each places its own glow and shade to suit the photo, then sets color and tone, with
+  an Amount slider. Switching themes replaces the last one; taking one off keeps your own changes.
+- **Command-line tool.** `halfstop info`, `set`, `masks`, `theme`, `auto`, `straighten`, `undo` and `render` read
   and edit photos from Terminal, so an AI agent with a shell, such as Claude Code, can edit with you.
   Every change is an undoable step, and the open app shows it right away. See
   [Editing from the command line](docs/USER-GUIDE.md#editing-from-the-command-line--with-an-ai-agent).
-- **Masks.** Brush, linear, radial, subject (Apple Vision) and sky masks, each with its own sliders.
+- **Masks.** Brush, linear, radial, subject (Apple Vision), sky and teeth masks, each with its own sliders.
   Combine several gradients (add, subtract, intersect), pick individual subjects, grow, shrink and
   soften automatic masks, refine any mask with brush strokes, and limit it to a brightness range or a
-  picked color.
+  picked color. **Whiten teeth** in the Quick panel takes the yellow out of smiles with one slider.
 - **Crop and straighten** with aspect presets.
 - **Edit history.** Every edit is a named step you can return to, plus named snapshots. Saved per photo.
+- **Virtual copies.** Duplicate a photo (⌘D) to keep several versions with their own edits, without copying the file.
 - **Presets, copy/paste settings, undo/redo.**
 - **Export** to JPEG, HEIC or 16-bit TIFF.
 - **RAW support** through Core Image: whatever macOS can decode (DNG, CR2/CR3, NEF, ARW, RAF, ORF and more).

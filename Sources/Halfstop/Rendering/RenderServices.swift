@@ -82,8 +82,8 @@ final class ThumbnailService: @unchecked Sendable {
         if adjustments.isDefault { return base }
         let k = key(url, adjustments)
         if let hit = editedCache.object(forKey: k) { return hit }
-        // Subject masks can't be detected on a thumbnail, so those renders aren't final: keep them in memory only.
-        let diskKey = adjustments.masks.contains { $0.kind == .subject } ? nil : disk.key(url: url, adjustments: adjustments)
+        // Subject and teeth masks can't be detected on a thumbnail, so those renders aren't final: keep them in memory only.
+        let diskKey = adjustments.masks.contains { $0.kind.picksDetections } ? nil : disk.key(url: url, adjustments: adjustments)
         if let dk = diskKey, let hit = disk.load(dk) {
             editedCache.setObject(hit, forKey: k, cost: Self.cost(hit))
             return hit
@@ -335,7 +335,60 @@ struct ExportSettings: Codable {
 }
 
 enum Exporter {
+    /// Most memory, in MB, one export's CoreImage context aims to use for rendering.
+    static let exportMemoryLimitMB = 1024
+
+    /// How many photos to export side by side. Resized ones are small, so up to 4; full-size
+    /// ones two, and one for big photos (over 40 MP, such as high-resolution RAW files) on a Mac
+    /// with less than 32 GB, so the batch never pushes it into swapping.
+    static func concurrency(for settings: ExportSettings, count: Int, largestMegapixels: Double = 0) -> Int {
+        let cores = ProcessInfo.processInfo.activeProcessorCount
+        let gb = Double(ProcessInfo.processInfo.physicalMemory) / Double(1 << 30)
+        let n: Int
+        if settings.longEdge > 0 && settings.longEdge <= 4096 {
+            n = min(4, max(2, cores / 3))
+        } else {
+            n = largestMegapixels > 40 && gb < 32 ? 1 : 2
+        }
+        return max(1, min(n, count))
+    }
+
+    /// The largest photo among `urls`, in megapixels, from the files' headers.
+    static func largestMegapixels(_ urls: [URL]) -> Double {
+        urls.lazy.compactMap { ImageSource.declaredPixelCount(url: $0) }.max().map { $0 / 1_000_000 } ?? 0
+    }
+
+    /// The scale to develop at so the result is just over `settings.longEdge` once cropped
+    /// (1 for full size). Working small from the start, not shrinking at the end, is what makes
+    /// a resized export fast; radii and masks scale with the image, so the look is the same.
+    static func developScale(_ size: CGSize, crop: CropSettings, settings: ExportSettings) -> CGFloat {
+        guard settings.longEdge > 0, size.width > 0, size.height > 0 else { return 1 }
+        let frame = ImageSource.applyGeometry(CIImage(color: .black).cropped(to: CGRect(origin: .zero, size: size)), crop: crop, mode: .full)
+        let finalLong = max(frame.extent.width, frame.extent.height)
+        guard finalLong.isFinite, finalLong > 0 else { return 1 }
+        // A little to spare, so rounding never leaves it a pixel short; the last step resizes exactly.
+        return min(1, (CGFloat(settings.longEdge) * 1.01 + 4) / finalLong)
+    }
+
+    /// Exports one photo with a CoreImage context of its own, dropped when it's done.
+    ///
+    /// Exports used to render through the shared background context, which kept each photo's
+    /// full-size buffers (CoreImage keeps them per size, and every photo and crop is a new size):
+    /// a long RAW batch grew past 13 GB and slowed to minutes per photo as the Mac swapped.
+    /// Only dropping the context gives them back; `clearCaches()` on a kept one doesn't (the
+    /// memory soak reached 11 GB that way). CoreImage renders in tiles to stay near the memory
+    /// target, so a full-size RAW can't balloon either.
     static func export(_ photo: (url: URL, adjustments: Adjustments), settings: ExportSettings, to folder: URL) throws -> URL {
+        try autoreleasepool {
+            let ctx = CIContext(mtlDevice: Render.device, options: [.cacheIntermediates: false, .name: "halfstop.export",
+                                                                   .memoryTarget: exportMemoryLimitMB])
+            defer { ctx.clearCaches() }
+            return try export(photo, settings: settings, to: folder, context: ctx)
+        }
+    }
+
+    private static func export(_ photo: (url: URL, adjustments: Adjustments), settings: ExportSettings, to folder: URL,
+                               context ctx: CIContext) throws -> URL {
         if let n = ImageSource.declaredPixelCount(url: photo.url), n > Double(ImageSource.maxFullSizePixels) {
             throw NSError(domain: "Halfstop", code: 2, userInfo: [NSLocalizedDescriptionKey:
                 "\(photo.url.lastPathComponent) is too large to export (\(Int(n / 1_000_000)) megapixels; the limit is \(ImageSource.maxFullSizePixels / 1_000_000))"])
@@ -343,7 +396,9 @@ enum Exporter {
         guard let source = ImageSource(url: photo.url, maxPixelSize: nil) else {
             throw NSError(domain: "Halfstop", code: 1, userInfo: [NSLocalizedDescriptionKey: "Could not decode \(photo.url.lastPathComponent)"])
         }
-        var img = source.developed(photo.adjustments, exporting: true)
+        let scale = developScale(source.size, crop: photo.adjustments.crop, settings: settings)
+        let renderScale = source.decode(atScale: scale)
+        var img = source.developed(photo.adjustments, exporting: true, renderScale: renderScale)
         if settings.longEdge > 0 {
             let current = max(img.extent.width, img.extent.height)
             if current > CGFloat(settings.longEdge) {
@@ -364,7 +419,6 @@ enum Exporter {
         let dest = reserveName(for: photo.url, format: settings.format, in: folder)
         var finished = false
         defer { if !finished { try? FileManager.default.removeItem(at: dest) } }
-        let ctx = Render.background
         let quality = [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): settings.quality]
         switch settings.format {
         case .jpeg:
@@ -410,7 +464,9 @@ enum Exporter {
     /// running side by side never pick the same one.
     static func reserveName(for photo: URL, format: ExportFormat, in folder: URL) -> URL {
         nameLock.lock(); defer { nameLock.unlock() }
-        let stem = photo.deletingPathExtension().lastPathComponent
+        // A virtual copy exports as `<name>-N`, so it doesn't take its original's name.
+        let copy = VirtualCopies.number(photo)
+        let stem = VirtualCopies.file(photo).deletingPathExtension().lastPathComponent + (copy >= 2 ? "-\(copy)" : "")
         var dest = folder.appendingPathComponent(stem).appendingPathExtension(format.fileExtension)
         var n = 1
         while FileManager.default.fileExists(atPath: dest.path) {
@@ -424,7 +480,7 @@ enum Exporter {
     /// The original's metadata, minus what no longer applies to the developed pixels
     /// (orientation is baked in; size and color profile are the export's own).
     static func metadata(of url: URL, stripLocation: Bool) -> [String: Any] {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+        guard let src = CGImageSourceCreateWithURL(VirtualCopies.file(url) as CFURL, nil),
               var props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any] else { return [:] }
         for key in [kCGImagePropertyOrientation, kCGImagePropertyPixelWidth, kCGImagePropertyPixelHeight,
                     kCGImagePropertyDepth, kCGImagePropertyColorModel, kCGImagePropertyProfileName,

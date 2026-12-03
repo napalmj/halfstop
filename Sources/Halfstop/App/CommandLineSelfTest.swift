@@ -115,6 +115,126 @@ extension LibraryTest {
         check("cli: JSON output is stable", batch?["command"] == "set" && batch?["ok"] == false
               && results.first?["values"]?["exposure"] == .double(0.2) && results.first?["changes"]?["exposure"]?["to"] == .double(0.2), "")
 
+        // masks: list, add, replace, clear, strict file checking
+        let maskFile = dir.appendingPathComponent("light.json")
+        try? Data("""
+            [{"kind":"radial","name":"Face light","center":{"x":0.4,"y":0.3},"radiusX":0.1,"radiusY":0.15,"feather":0.8,
+              "local":{"exposure":0.3,"temperature":500}},
+             {"kind":"linear","name":"Sky","start":{"x":0.5,"y":0},"end":{"x":0.5,"y":0.4},"local":{"highlights":-30}}]
+            """.utf8).write(to: maskFile)
+        let cSteps = sidecar(c).history.count
+        let addMasks = run(["masks", "c.jpg", "--add", maskFile.path, "--label", "Light"])
+        s = sidecar(c)
+        check("cli: masks --add is one labelled step, clamped", addMasks.code == 0 && s.adjustments.masks.count == 2
+              && s.history.count == cSteps + 1 && s.currentStep?.label == "Light" && s.adjustments.exposure == 0.2
+              && s.adjustments.masks[0].kind == .radial && s.adjustments.masks[0].center == NormPoint(x: 0.4, y: 0.3)
+              && s.adjustments.masks[0].local.exposure == 0.3 && s.adjustments.masks[0].local.temperature == 100
+              && s.adjustments.masks[1].kind == .linear && s.adjustments.masks[1].local.highlights == -30, addMasks.out + addMasks.err)
+        _ = run(["masks", "c.jpg", "--add", maskFile.path])
+        s = sidecar(c)
+        check("cli: masks added twice get their own ids", s.adjustments.masks.count == 4 && Set(s.adjustments.masks.map(\.id)).count == 4, "")
+        let (listCode, listed) = json(["masks", "c.jpg"])
+        check("cli: masks lists them", listCode == 0 && listed?["results"]?.arrayValue?.first?["masks"]?.arrayValue?.count == 4
+              && sidecar(c).history.count == cSteps + 2, "")
+        _ = run(["masks", "c.jpg", "--replace", maskFile.path])
+        check("cli: masks --replace", sidecar(c).adjustments.masks.count == 2, "\(sidecar(c).adjustments.masks.count)")
+        let badMaskFiles = [#"{"kind":"radial","centre":{"x":0.5,"y":0.5}}"#, #"{"kind":"blob"}"#, #"{"kind":"radial","local":{"expo":1}}"#,
+                            #"{"kind":"radial","local":{"exposure":"1"}}"#, #"[1]"#, "not json"]
+        let badMaskCodes = badMaskFiles.enumerated().map { i, text -> Int32 in
+            let f = dir.appendingPathComponent("bad\(i).json")
+            try? Data(text.utf8).write(to: f)
+            return run(["masks", "c.jpg", "--add", f.path]).code
+        }
+        check("cli: bad mask files refused (exit 2), nothing changed", badMaskCodes.allSatisfy { $0 == 2 }
+              && sidecar(c).adjustments.masks.count == 2 && run(["masks", "c.jpg", "--add", maskFile.path, "--clear"]).code == 2, "\(badMaskCodes)")
+        _ = run(["masks", "c.jpg", "--clear"])
+        s = sidecar(c)
+        check("cli: masks --clear, undo brings them back", s.adjustments.masks.isEmpty && s.currentStep?.label == "Remove masks"
+              && run(["undo", "c.jpg"]).code == 0 && sidecar(c).adjustments.masks.count == 2, "")
+        _ = run(["redo", "c.jpg"])
+
+        // Themes: the engine on its own (a made-up reading), then the command
+        var edited = Adjustments()
+        edited.exposure = 0.4; edited.contrast = 20; edited.temperature = 30; edited.saturation = 10
+        edited.crop.rect = NormRect(x: 0.1, y: 0.05, width: 0.7, height: 0.8); edited.crop.angle = 3
+        edited.masks = [Mask(name: "Mine", kind: .radial)]
+        edited.hsl[HSLColor.green.rawValue].hue = 12
+        let reading = ThemeReading(grid: [0.4, 0.5, 0.8, 0.35, 0.5, 0.75, 0.3, 0.3, 0.35], faces: [CGRect(x: 0.3, y: 0.2, width: 0.1, height: 0.12)],
+                                   scene: .normal, imageSize: CGSize(width: 6000, height: 4000), crop: edited.crop)
+        let plan = LightPlan(reading)
+        check("themes: light read from the brighter side, shade kept off the face", plan.lightRight && plan.sure && !plan.flat
+              && plan.reach <= 0.3 && plan.edge < plan.reach && plan.summary.contains("upper right"), plan.summary)
+        let roundTrips = PhotoTheme.allCases.filter { t in
+            let on = ThemeEngine.apply(t, amount: 1, reading: reading, to: edited)
+            return on.theme?.theme == t && on != edited && ThemeEngine.remove(from: on) == edited
+        }
+        check("themes: each goes on and comes off without a trace", roundTrips.count == PhotoTheme.allCases.count,
+              "\(Set(PhotoTheme.allCases).subtracting(roundTrips))")
+        // Equal apart from the ids new masks get.
+        func sameLook(_ x: Adjustments, _ y: Adjustments) -> Bool {
+            func norm(_ a: Adjustments) -> Adjustments {
+                var o = a
+                o.masks = a.masks.map { var m = $0; m.id = UUID(uuidString: "00000000-0000-0000-0000-000000000000")!
+                    m.shapes = m.shapes.map { var t = $0; t.id = m.id; return t }; return m }
+                o.theme?.maskIDs = []
+                return o
+            }
+            return norm(x) == norm(y)
+        }
+        func withoutTheme(_ a: Adjustments) -> Adjustments { var o = a; o.theme = nil; return o }
+        let cine = ThemeEngine.apply(.cinematic, amount: 1, reading: reading, to: edited)
+        let switched = ThemeEngine.apply(.vintage, amount: 1, reading: reading, to: cine)
+        check("themes: another theme replaces it rather than piling on",
+              sameLook(switched, ThemeEngine.apply(.vintage, amount: 1, reading: reading, to: edited))
+              && switched.masks.count == edited.masks.count + (switched.theme?.maskIDs.count ?? -1) && switched.masks[0].name == "Mine", "")
+        var tweaked = cine
+        tweaked.contrast += 7
+        let untheme = ThemeEngine.remove(from: tweaked)
+        check("themes: changes made after the theme are kept when it comes off", untheme.contrast == edited.contrast + 7 && untheme.masks == edited.masks
+              && untheme.grading == edited.grading && untheme.theme == nil, "\(untheme.contrast)")
+        let half = ThemeEngine.apply(.moody, amount: 0.5, reading: reading, to: edited)
+        let full = ThemeEngine.apply(.moody, amount: 1, reading: reading, to: edited)
+        check("themes: Amount scales the theme", half.theme?.amount == 0.5 && abs((half.exposure - edited.exposure) * 2 - (full.exposure - edited.exposure)) < 0.02
+              && withoutTheme(ThemeEngine.apply(.moody, amount: 0, reading: reading, to: edited)) == edited, "\(half.exposure) \(full.exposure)")
+        var plain = CropSettings()
+        let unmoved = ThemeEngine.uncropped(CGPoint(x: 0.25, y: 0.75), size: CGSize(width: 600, height: 400), crop: plain)
+        plain.rect = NormRect(x: 0.2, y: 0.1, width: 0.5, height: 0.5)
+        let corner = ThemeEngine.uncropped(.zero, size: CGSize(width: 600, height: 400), crop: plain)
+        check("themes: masks land where the cropped photo shows them", unmoved == NormPoint(x: 0.25, y: 0.75) && corner == NormPoint(x: 0.2, y: 0.1), "\(unmoved) \(corner)")
+        let bw = ThemeEngine.apply(.blackWhite, amount: 1, reading: reading, to: edited)
+        check("themes: black and white is gray after every mask", bw.saturation == -100 && bw.masks.last?.local.saturation == -100, "")
+        check("themes: names", PhotoTheme.named("Golden hour") == .goldenHour && PhotoTheme.named("B&W") == .blackWhite
+              && PhotoTheme.named("old photo") == .vintage && PhotoTheme.named("nope") == nil, "")
+        var themed = Adjustments()
+        themed.theme = cine.theme
+        let decoded = try? JSONDecoder().decode(Adjustments.self, from: JSONEncoder().encode(cine))
+        check("themes: saved with the edits", decoded == cine && themed.presetLook(includeMasks: true).theme == nil, "")
+
+        let (describeCode, described) = json(["theme", "c.jpg"])
+        let dSteps = sidecar(c).history.count, userMasks = sidecar(c).adjustments.masks.count
+        check("cli: theme describes what it reads, changes nothing", describeCode == 0 && described?["results"]?.arrayValue?.first?["theme"] == .null
+              && described?["results"]?.arrayValue?.first?["reading"]?["luminance_grid"]?.arrayValue?.count == 9 && sidecar(c).history.count == dSteps, "")
+        let themeOn = run(["theme", "c.jpg", "--apply", "cinematic"])
+        s = sidecar(c)
+        check("cli: theme --apply is one labelled step, keeps the other masks", themeOn.code == 0 && s.history.count == dSteps + 1
+              && s.currentStep?.label == "Theme: Cinematic" && s.adjustments.theme?.theme == .cinematic
+              && s.adjustments.masks.count == userMasks + (s.adjustments.theme?.maskIDs.count ?? 0) && s.adjustments.exposure == 0.2,
+              themeOn.out + themeOn.err)
+        _ = run(["theme", "c.jpg", "--apply", "vintage"])
+        _ = run(["theme", "c.jpg", "--amount", "40"])
+        s = sidecar(c)
+        check("cli: theme switched, then its amount changed", s.adjustments.theme?.theme == .vintage && s.adjustments.theme?.amount == 0.4
+              && s.adjustments.masks.count == userMasks + (s.adjustments.theme?.maskIDs.count ?? 0) && s.history.count == dSteps + 3, "")
+        let badTheme = [["theme", "c.jpg", "--apply", "sepia-ish"], ["theme", "c.jpg", "--apply", "film", "--remove"],
+                        ["theme", "c.jpg", "--remove", "--amount", "50"], ["theme", "c.jpg", "--amount", "150"]].map { run($0).code }
+        check("cli: bad theme usage exits 2", badTheme.allSatisfy { $0 == 2 } && sidecar(c).history.count == dSteps + 3, "\(badTheme)")
+        _ = run(["theme", "c.jpg", "--remove"])
+        s = sidecar(c)
+        check("cli: theme --remove restores the edit", s.adjustments.theme == nil && s.adjustments.masks.count == userMasks
+              && s.adjustments.curveIsIdentity && s.adjustments.grading.isNeutral && s.adjustments.grain.amount == 0
+              && s.adjustments.exposure == 0.2 && s.currentStep?.label == "Remove theme"
+              && run(["theme", "c.jpg", "--remove"]).code == 0 && sidecar(c).history.count == dSteps + 4, "")
+
         // get / info
         let (getCode, got) = json(["get", "b.jpg"])
         check("cli: get", getCode == 0 && got?["results"]?.arrayValue?.first?["values"]?["exposure"] == .double(0.2)

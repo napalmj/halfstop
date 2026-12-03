@@ -22,6 +22,18 @@ enum Bench {
             try? ColorLUT.cubeData(for: ColorLUTKey(a)).write(to: URL(fileURLWithPath: args[d + 1]))
             exit(0)
         }
+        if let e = args.firstIndex(of: "--bench-export"), e + 1 < args.count {
+            let dir = URL(fileURLWithPath: args[e + 1])
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            var url = dir.appendingPathComponent("bench-24mp.jpg")
+            if let f = args.firstIndex(of: "--file"), f + 1 < args.count {
+                url = URL(fileURLWithPath: args[f + 1])
+            } else if !FileManager.default.fileExists(atPath: url.path), let img = SelfTest.scene(width: 6000, height: 4000, hue: 0.58, variant: 0) {
+                SelfTest.write(img, to: url)
+            }
+            benchExport(url: url, dir: dir)
+            exit(0)
+        }
         guard let i = args.firstIndex(of: "--bench"), i + 1 < args.count else { return }
         let dir = URL(fileURLWithPath: args[i + 1])
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -103,6 +115,45 @@ enum Bench {
             zoomed("100% zoom, exposure drag") { n in var a = Adjustments(); a.exposure = Double(n) * 0.02; return a }
             zoomed("100% zoom, sharpen + NR drag") { n in
                 var a = Adjustments(); a.sharpening = Double(20 + n); a.noiseReduction = 30; return a
+            }
+            // A pinch from fit to 100% and back on an edited photo: what each frame of the gesture
+            // costs, developing every frame versus moving what's already drawn (as the editor does).
+            do {
+                var a = Adjustments(); a.highlights = -40; a.shadows = 30; a.clarity = 20; a.sharpening = 40
+                let steps = (0..<frames).map { n -> CGFloat in
+                    let t = CGFloat(n) / CGFloat(frames - 1)
+                    return 1 + (zoom.scale - 1) * (t < 0.5 ? t * 2 : (1 - t) * 2)
+                }
+                func at(_ s: CGFloat) -> PreviewZoom { var z = PreviewZoom(); z.scale = s; z.focus = CGPoint(x: 0.4, y: 0.45); return z }
+                var total: [Double] = []
+                for s in steps { total.append(frame(at(s).isZoomed ? full : src, a, tex: tex, histogram: false, zoom: at(s)).1) }
+                print("  " + "pinch, developing every frame".padding(toLength: 34, withPad: " ", startingAt: 0)
+                      + String(format: "frame %7.2f ms   worst %7.2f ms", median(total), total.max() ?? 0))
+                // Moving: the fit frame, drawn once, then placed at each zoom.
+                let img = PreviewRenderer.previewImage(src, a, geometry: .full, overlayMask: nil, drawableSize: drawable, scale: 2)
+                if let cb = Render.commandQueue.makeCommandBuffer() {
+                    PreviewMTKView.encode(img, drawableSize: drawable, scale: 2, background: CIColor(red: 0, green: 0, blue: 0),
+                                          colorSpace: Render.displayP3, pixelFormat: .bgra8Unorm, commandBuffer: cb, texture: { tex })
+                    let r = PreviewMTKView.photoRect(content: img.extent.size, drawableSize: drawable, scale: 2, placement: nil)
+                    let drawn = DrawnPhoto.copy(of: tex, showing: r, colorSpace: Render.displayP3, commandBuffer: cb)
+                    cb.commit(); cb.waitUntilCompleted()
+                    if let drawn {
+                        total = []
+                        for s in steps {
+                            let z = at(s)
+                            let t0 = CACurrentMediaTime()
+                            guard let cb = Render.commandQueue.makeCommandBuffer() else { break }
+                            PreviewMTKView.encodeMoved([drawn], content: img.extent.size, drawableSize: drawable, scale: 2,
+                                                       background: CIColor(red: 0, green: 0, blue: 0), colorSpace: Render.displayP3,
+                                                       pixelFormat: .bgra8Unorm, commandBuffer: cb, texture: { tex },
+                                                       placement: { c, v in z.rect(content: c, in: v) })
+                            cb.commit(); cb.waitUntilCompleted()
+                            total.append((CACurrentMediaTime() - t0) * 1000)
+                        }
+                        print("  " + "pinch, moving the drawn frame".padding(toLength: 34, withPad: " ", startingAt: 0)
+                              + String(format: "frame %7.2f ms   worst %7.2f ms", median(total), total.max() ?? 0))
+                    }
+                }
             }
             var t = CACurrentMediaTime()
             _ = ImageSource(url: url, maxPixelSize: nil).map { frame($0, Adjustments(), tex: tex, histogram: false, zoom: zoom) }
@@ -236,6 +287,52 @@ enum Bench {
         for _ in 0..<frames { _ = model.predict(query) }
         let knnMs = (CACurrentMediaTime() - t) * 1000 / Double(frames)
         print("  " + "learn: k-NN over 5k edited photos".padding(toLength: 34, withPad: " ", startingAt: 0) + String(format: "%7.2f ms per ✦ Auto", knnMs))
+    }
+
+    /// Export speed: `Halfstop --bench-export <dir> [--file <photo>]`. Wall time for a batch of
+    /// 8 exports of one photo, as the Export sheet runs them, per size and parallelism.
+    nonisolated static func benchExport(url: URL, dir: URL) {
+        let out = dir.appendingPathComponent("bench-export-out")
+        var edited = Adjustments()
+        edited.highlights = -40; edited.shadows = 30; edited.clarity = 20; edited.dehaze = 10
+        edited.contrast = 15; edited.vibrance = 20; edited.sharpening = 40
+        print("Export bench: \(url.lastPathComponent)  \(ImageSource.declaredPixelSize(url: url).map { "\(Int($0.width))×\(Int($0.height))" } ?? "?")  8 photos per batch")
+        func batch(_ name: String, _ a: Adjustments, longEdge: Int, concurrency: Int) {
+            try? FileManager.default.removeItem(at: out)
+            try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+            var s = ExportSettings(); s.longEdge = longEdge
+            let jobs = Array(repeating: (url: url, adjustments: a), count: 8)
+            let t0 = CACurrentMediaTime()
+            let done = DispatchSemaphore(value: 0)
+            nonisolated(unsafe) var failed = 0
+            Task.detached {
+                let r = await Exporter.exportAll(jobs, settings: s, to: out, concurrency: concurrency) { _ in }
+                failed = r.filter { if case .failure = $0.result { return true } else { return false } }.count
+                done.signal()
+            }
+            done.wait()
+            let t = CACurrentMediaTime() - t0
+            let files = (try? FileManager.default.contentsOfDirectory(at: out, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+            let bytes = files.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+            if files.count != 8 || bytes < 8 * 10_000 { failed = max(failed, 8 - files.count, 1) }
+            print("  " + "\(name), ×\(concurrency)".padding(toLength: 38, withPad: " ", startingAt: 0)
+                  + String(format: "%7.2f s   %6.0f ms/photo", t, t * 1000 / 8) + (failed > 0 ? "   \(failed) FAILED" : ""))
+        }
+        // Warm up (kernel compiles).
+        var w = ExportSettings(); w.longEdge = 800
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        _ = try? Exporter.export((url, edited), settings: w, to: out)
+        let auto = Exporter.concurrency(for: ExportSettings(), count: 8)
+        var small = ExportSettings(); small.longEdge = 2048
+        let autoSmall = Exporter.concurrency(for: small, count: 8)
+        for c in Set([2, auto]).sorted() {
+            batch("full size, no edits", Adjustments(), longEdge: 0, concurrency: c)
+            batch("full size, edited", edited, longEdge: 0, concurrency: c)
+        }
+        for c in Set([2, autoSmall]).sorted() {
+            batch("2048 px, edited", edited, longEdge: 2048, concurrency: c)
+        }
+        try? FileManager.default.removeItem(at: out)
     }
 
     static func median(_ v: [Double]) -> Double {

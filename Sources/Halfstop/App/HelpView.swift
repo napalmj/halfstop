@@ -32,6 +32,7 @@ struct HelpView: View {
             Item(keys: ["⇧⌘A"], what: "✦ Auto on every selected photo (or right-click ▸ Auto, Auto Tone, Auto White Balance)"),
             Item(keys: ["Right-click ▸ Apply Preset"], what: "Apply a preset to every selected photo"),
             Item(keys: ["B"], what: "Add the selection to the target collection"),
+            Item(keys: ["⌘D", "⌥⌘D"], what: "Duplicate: a virtual copy with its own edits of the same file (⌥: without the edits)"),
             Item(keys: ["Delete"], what: "In a collection: remove from it. Elsewhere: move to Trash (asks first)"),
             Item(keys: ["⇧⌘S"], what: "Show or hide the sidebar (history in the editor)"),
         ]),
@@ -52,7 +53,7 @@ struct HelpView: View {
         ]),
         Section(title: "Editing", icon: "slider.horizontal.3", items: [
             Item(keys: ["\\"], what: "Before / after"),
-            Item(keys: ["Pinch", "Scroll wheel"], what: "Zoom in or out around the pointer (⌘ or ⌥ + trackpad scroll too)"),
+            Item(keys: ["Pinch", "Scroll wheel"], what: "Zoom in or out around the pointer (⌘ or ⌥ + trackpad scroll too; with a brush out, a pinch sizes the brush)"),
             Item(keys: ["Double-click", "Z"], what: "Zoom to 100% on that spot, and back to fit"),
             Item(keys: ["⌘+", "⌘−", "⌘0"], what: "Zoom in, out, back to fit"),
             Item(keys: ["Drag", "Space-drag"], what: "Move around a zoomed-in photo (Space with a tool active)"),

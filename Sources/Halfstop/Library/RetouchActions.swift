@@ -79,4 +79,34 @@ extension LibraryStore {
             m.range = r
         }
     }
+
+    // MARK: Whiten teeth
+
+    /// The photo's first teeth mask: the one Whiten teeth in Quick drives.
+    var teethMask: Mask? { current?.adjustments.masks.first { $0.kind == .teeth } }
+
+    /// Starts a Whiten drag: closes off the previous step, and adds a teeth mask if there's
+    /// none (without leaving Quick). Returns the mask Whiten edits.
+    @discardableResult
+    func beginWhiten() -> UUID? {
+        guard current != nil else { return nil }
+        checkpoint()
+        if let m = teethMask { return m.id }
+        var mask = Mask(name: MaskKind.teeth.label, kind: .teeth)
+        mask.softness = 10
+        edit { $0.masks.append(mask) }
+        mask = teethMask ?? mask
+        return mask.id
+    }
+
+    /// Sets Whiten on a teeth mask: its saturation and exposure, together.
+    func setWhiten(_ value: Double, mask id: UUID) {
+        editMask(id) { $0.whiten = value }
+    }
+
+    /// The teeth mask Quick's "Show mask" draws, while it's still on the photo.
+    var peekedMaskID: UUID? {
+        guard let id = peekMaskID, current?.adjustments.masks.contains(where: { $0.id == id }) == true else { return nil }
+        return id
+    }
 }

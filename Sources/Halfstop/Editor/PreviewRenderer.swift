@@ -224,14 +224,30 @@ enum PreviewLayout {
 // MARK: - Metal view
 
 final class PreviewMTKView: MTKView {
-    /// Called with the drawable size (pixels) and backing scale.
-    var imageProvider: ((CGSize, CGFloat) -> CIImage?)?
+    /// Called with the drawable size (pixels), backing scale, and whether to develop the photo as
+    /// it would be at fit (whole, at screen size) rather than at the current zoom.
+    var imageProvider: ((CGSize, CGFloat, Bool) -> CIImage?)?
     /// Where the image goes (points), given its size and the view's; nil fits it (see `PreviewZoom`).
     var placement: ((CGSize, CGSize) -> CGRect)?
     /// When set, gets the histogram of each drawn frame (main thread).
     var onHistogram: ((HistogramData) -> Void)?
     var backgroundColor = CIColor(red: 0.09, green: 0.09, blue: 0.095)
     private let colorSpace = Render.displayP3
+
+    // Pinching and panning move what's already developed instead of developing every frame (each
+    // frame of a gesture would otherwise run every filter again: far too slow to follow the
+    // fingers). Once the gesture rests, the photo is developed sharp at the new zoom.
+
+    /// The photo as last developed and drawn.
+    private var drawn: DrawnPhoto?
+    /// The whole photo at about fit size, for the parts the last frame didn't show (zooming out, panning).
+    private var whole: DrawnPhoto?
+    /// The size of what the provider last developed: only its shape matters for placing it.
+    private var content: CGSize?
+    private var moving = false
+    private var settle: DispatchWorkItem?
+    /// How long a gesture rests before the photo is developed again.
+    static let settleDelay: TimeInterval = 0.15
 
     init() {
         super.init(frame: .zero, device: Render.device)
@@ -247,14 +263,66 @@ final class PreviewMTKView: MTKView {
 
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    /// What's shown changed: develop it again.
+    func contentChanged() {
+        settle?.cancel()
+        settle = nil
+        moving = false
+        whole = nil
+        needsDisplay = true
+    }
+
+    /// Only the zoom or position changed: move the last frame now, develop once it rests.
+    func placementChanged() {
+        settle?.cancel()
+        moving = drawn != nil
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.moving = false
+            self.settle = nil
+            self.needsDisplay = true
+        }
+        settle = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.settleDelay, execute: work)
+        needsDisplay = true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let drawable = currentDrawable,
               let commandBuffer = Render.commandQueue.makeCommandBuffer() else { return }
         let scale = window?.backingScaleFactor ?? 2
-        let image = imageProvider?(drawableSize, scale)
+        let full = CGRect(origin: .zero, size: drawableSize)
+
+        if moving, let drawn, let content {
+            let to = Self.photoRect(content: content, drawableSize: drawableSize, scale: scale, placement: placement)
+            var layers = [drawn]
+            if !drawn.covers(to.intersection(full), movedTo: to) {
+                if whole == nil { whole = developWhole(scale: scale, commandBuffer: commandBuffer) }
+                if let whole { layers.insert(whole, at: 0) }
+            }
+            Self.encodeMoved(layers, content: content, drawableSize: drawableSize, scale: scale, background: backgroundColor,
+                             colorSpace: colorSpace, pixelFormat: colorPixelFormat, commandBuffer: commandBuffer,
+                             texture: { drawable.texture }, placement: placement)
+            commandBuffer.present(drawable)
+            commandBuffer.commit()
+            return
+        }
+
+        let image = imageProvider?(drawableSize, scale, false)
         let rect = Self.encode(image, drawableSize: drawableSize, scale: scale,
                                background: backgroundColor, colorSpace: colorSpace, pixelFormat: colorPixelFormat,
                                commandBuffer: commandBuffer, texture: { drawable.texture }, placement: placement)
+        // Keep what was drawn, for moving it during the next gesture.
+        if let image, rect != nil {
+            let photo = Self.photoRect(content: image.extent.size, drawableSize: drawableSize, scale: scale, placement: placement)
+            content = image.extent.size
+            drawn = DrawnPhoto.copy(of: drawable.texture, showing: photo, colorSpace: colorSpace, commandBuffer: commandBuffer)
+            // All of the photo is on screen: that's the whole photo, sharp.
+            if let drawn, full.insetBy(dx: -1, dy: -1).contains(photo) { whole = drawn }
+        } else {
+            drawn = nil
+            whole = nil
+        }
         // Histogram of the pixels just drawn: no second trip through the develop pipeline.
         if let onHistogram, let rect,
            let readback = HistogramReadback(source: drawable.texture, rect: rect, commandBuffer: commandBuffer) {
@@ -265,6 +333,21 @@ final class PreviewMTKView: MTKView {
         }
         commandBuffer.present(drawable)
         commandBuffer.commit()
+    }
+
+    /// The whole photo, developed as at fit, into a texture of its own.
+    private func developWhole(scale: CGFloat, commandBuffer: MTLCommandBuffer) -> DrawnPhoto? {
+        guard let image = imageProvider?(drawableSize, scale, true), !image.extent.isEmpty, image.extent.width.isFinite else { return nil }
+        return DrawnPhoto.render(image, colorSpace: colorSpace, commandBuffer: commandBuffer)
+    }
+
+    /// Where an image of `content` size lands in the drawable (pixels, Core Image's bottom-left
+    /// origin). Zoomed in, it runs past the drawable's edges.
+    static func photoRect(content: CGSize, drawableSize: CGSize, scale: CGFloat,
+                          placement: ((CGSize, CGSize) -> CGRect)?) -> CGRect {
+        let viewPts = CGSize(width: drawableSize.width / scale, height: drawableSize.height / scale)
+        let r = placement?(content, viewPts) ?? PreviewLayout.fit(content, in: viewPts)
+        return CGRect(x: r.minX * scale, y: drawableSize.height - r.maxY * scale, width: r.width * scale, height: r.height * scale)
     }
 
     /// Shared by the live view, the benchmark and the offscreen check, so all go through identical code.
@@ -278,10 +361,7 @@ final class PreviewMTKView: MTKView {
         var composite = CIImage(color: background).cropped(to: full)
         var placedRect: CGRect?
         if let image, !image.extent.isEmpty, image.extent.width.isFinite {
-            let viewPts = CGSize(width: drawableSize.width / scale, height: drawableSize.height / scale)
-            let rectPts = placement?(image.extent.size, viewPts) ?? PreviewLayout.fit(image.extent.size, in: viewPts)
-            let rect = CGRect(x: rectPts.minX * scale, y: drawableSize.height - rectPts.maxY * scale,
-                              width: rectPts.width * scale, height: rectPts.height * scale)
+            let rect = photoRect(content: image.extent.size, drawableSize: drawableSize, scale: scale, placement: placement)
             let s = rect.width / image.extent.width
             let placed = image
                 .transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
@@ -292,12 +372,38 @@ final class PreviewMTKView: MTKView {
             placedRect = CGRect(x: rect.minX, y: drawableSize.height - rect.maxY, width: rect.width, height: rect.height)
                 .intersection(full)
         }
+        render(composite, drawableSize: drawableSize, colorSpace: colorSpace, pixelFormat: pixelFormat,
+               commandBuffer: commandBuffer, texture: texture)
+        return placedRect
+    }
+
+    /// A frame of a gesture: what was already developed (`layers`, back to front), moved to where
+    /// the photo goes now. Nothing is developed.
+    static func encodeMoved(_ layers: [DrawnPhoto], content: CGSize, drawableSize: CGSize, scale: CGFloat, background: CIColor,
+                            colorSpace: CGColorSpace, pixelFormat: MTLPixelFormat,
+                            commandBuffer: MTLCommandBuffer, texture: @escaping () -> MTLTexture,
+                            placement: ((CGSize, CGSize) -> CGRect)? = nil) {
+        let full = CGRect(origin: .zero, size: drawableSize)
+        let to = photoRect(content: content, drawableSize: drawableSize, scale: scale, placement: placement)
+        var composite = CIImage(color: background).cropped(to: full)
+        for layer in layers {
+            let move = layer.transform(to: to)
+            // Clamped, then cropped: no soft edge where a layer stops over the one below.
+            let moved = layer.image.clampedToExtent().transformed(by: move)
+                .cropped(to: layer.image.extent.applying(move).intersection(to))
+            composite = moved.composited(over: composite)
+        }
+        render(composite.cropped(to: full), drawableSize: drawableSize, colorSpace: colorSpace, pixelFormat: pixelFormat,
+               commandBuffer: commandBuffer, texture: texture)
+    }
+
+    private static func render(_ image: CIImage, drawableSize: CGSize, colorSpace: CGColorSpace, pixelFormat: MTLPixelFormat,
+                               commandBuffer: MTLCommandBuffer, texture: @escaping () -> MTLTexture) {
         let dest = CIRenderDestination(width: Int(drawableSize.width), height: Int(drawableSize.height),
                                        pixelFormat: pixelFormat, commandBuffer: commandBuffer,
                                        mtlTextureProvider: texture)
         dest.colorSpace = colorSpace
-        _ = try? Render.preview.startTask(toRender: composite, to: dest)
-        return placedRect
+        _ = try? Render.preview.startTask(toRender: image, to: dest)
     }
 
     /// Renders through the live-view path into a readable texture and saves a PNG (orientation check).
@@ -323,15 +429,79 @@ final class PreviewMTKView: MTKView {
     }
 }
 
+/// The photo as drawn into a texture, and where the whole photo sat when it was (pixels, Core
+/// Image's bottom-left origin; may run past what `image` covers).
+struct DrawnPhoto {
+    let image: CIImage
+    let rect: CGRect
+
+    /// Maps where the photo was to `to`.
+    func transform(to: CGRect) -> CGAffineTransform {
+        let s = to.width / rect.width
+        return CGAffineTransform(translationX: -rect.minX, y: -rect.minY)
+            .concatenating(CGAffineTransform(scaleX: s, y: s))
+            .concatenating(CGAffineTransform(translationX: to.minX, y: to.minY))
+    }
+
+    /// Whether, with the photo moved to `to`, this covers all of `visible`.
+    func covers(_ visible: CGRect, movedTo to: CGRect) -> Bool {
+        visible.isEmpty || image.extent.applying(transform(to: to)).insetBy(dx: -0.5, dy: -0.5).contains(visible)
+    }
+
+    /// Copies the part of `texture` the photo covers (it's a drawable, reused by the next frame).
+    static func copy(of texture: MTLTexture, showing photo: CGRect, colorSpace: CGColorSpace,
+                     commandBuffer: MTLCommandBuffer) -> DrawnPhoto? {
+        let full = CGRect(x: 0, y: 0, width: texture.width, height: texture.height)
+        let visible = photo.intersection(full).integral.intersection(full)
+        guard !visible.isEmpty, let copy = makeTexture(width: texture.width, height: texture.height, format: texture.pixelFormat),
+              let blit = commandBuffer.makeBlitCommandEncoder() else { return nil }
+        blit.copy(from: texture, to: copy)
+        blit.endEncoding()
+        guard let image = image(of: copy, colorSpace: colorSpace) else { return nil }
+        return DrawnPhoto(image: image.cropped(to: visible), rect: photo)
+    }
+
+    /// Renders `image` (the whole photo) into a texture of its own.
+    static func render(_ image: CIImage, colorSpace: CGColorSpace, commandBuffer: MTLCommandBuffer) -> DrawnPhoto? {
+        let size = image.extent.integral.size
+        guard size.width >= 1, size.height >= 1,
+              let tex = makeTexture(width: Int(size.width), height: Int(size.height), format: .bgra8Unorm) else { return nil }
+        let dest = CIRenderDestination(mtlTexture: tex, commandBuffer: commandBuffer)
+        dest.colorSpace = colorSpace
+        let origin = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
+        guard (try? Render.preview.startTask(toRender: origin, to: dest)) != nil,
+              let read = Self.image(of: tex, colorSpace: colorSpace) else { return nil }
+        return DrawnPhoto(image: read, rect: read.extent)
+    }
+
+    private static func makeTexture(width: Int, height: Int, format: MTLPixelFormat) -> MTLTexture? {
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
+        desc.usage = [.shaderRead, .shaderWrite, .renderTarget]
+        desc.storageMode = .private
+        return Render.device.makeTexture(descriptor: desc)
+    }
+
+    /// A texture Core Image wrote, read back the right way up (Metal's rows run top-down).
+    private static func image(of texture: MTLTexture, colorSpace: CGColorSpace) -> CIImage? {
+        CIImage(mtlTexture: texture, options: [.colorSpace: colorSpace])?.oriented(.downMirrored)
+    }
+}
+
 struct PreviewImageView: NSViewRepresentable {
-    /// Changes to this value trigger a redraw.
+    /// Changes to this value trigger a redraw: what's shown changed.
     let token: AnyHashable
-    let provider: (CGSize, CGFloat) -> CIImage?
+    /// Changes to this one move the photo (zoom, pan): what's drawn is moved until it rests.
+    var placementToken: AnyHashable = 0
+    /// Develops the photo for a drawable size and scale; `true` asks for it as at fit (see `PreviewMTKView`).
+    let provider: (CGSize, CGFloat, Bool) -> CIImage?
     var placement: ((CGSize, CGSize) -> CGRect)? = nil
     /// nil = don't take histograms (e.g. while the red mask overlay is showing).
     let onHistogram: ((HistogramData) -> Void)?
 
-    final class Coordinator { var lastToken: AnyHashable? }
+    final class Coordinator {
+        var lastToken: AnyHashable?
+        var lastPlacement: AnyHashable?
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -341,6 +511,7 @@ struct PreviewImageView: NSViewRepresentable {
         v.placement = placement
         v.onHistogram = onHistogram
         context.coordinator.lastToken = token
+        context.coordinator.lastPlacement = placementToken
         return v
     }
 
@@ -349,9 +520,14 @@ struct PreviewImageView: NSViewRepresentable {
         view.placement = placement
         view.onHistogram = onHistogram
         // Only redraw when what's shown actually changed (histogram updates re-run body too).
-        if context.coordinator.lastToken != token {
-            context.coordinator.lastToken = token
-            view.needsDisplay = true
+        let c = context.coordinator
+        if c.lastToken != token {
+            c.lastToken = token
+            c.lastPlacement = placementToken
+            view.contentChanged()
+        } else if c.lastPlacement != placementToken {
+            c.lastPlacement = placementToken
+            view.placementChanged()
         }
     }
 }

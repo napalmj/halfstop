@@ -31,6 +31,14 @@ enum HistoryLabel {
     }
 
     static func describe(from a: Adjustments, to b: Adjustments) -> String {
+        if a.theme != b.theme {
+            switch (a.theme, b.theme) {
+            case (_, nil): return "Remove theme"
+            case let (old?, new?) where old.theme == new.theme && old.amount != new.amount:
+                return "\(new.theme.name) \(Int((new.amount * 100).rounded()))%"
+            case let (_, new?): return "Theme: \(new.theme.name)"
+            }
+        }
         var parts: [String] = []
 
         let changedGlobals = globals.filter { a[keyPath: $0.key] != b[keyPath: $0.key] }
@@ -127,7 +135,7 @@ enum HistoryLabel {
                 let modeChanged = zip(old.shapes, m.shapes).contains { $0.mode != $1.mode }
                 out.append(modeChanged ? "\(m.name): shape mode" : "\(m.name): move shape")
             }
-            if old.subjects != m.subjects { out.append("\(m.name): choose subjects") }
+            if old.subjects != m.subjects { out.append("\(m.name): choose \(m.kind == .teeth ? "faces" : "subjects")") }
             if old.grow != m.grow { out.append("\(m.name): grow \(value(m.grow, ev: false))") }
             if old.softness != m.softness { out.append("\(m.name): softness \(value(m.softness, ev: false))") }
             if old.range != m.range {

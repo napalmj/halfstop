@@ -39,6 +39,12 @@ Halfstop never writes to the photo files themselves.
   (`Model/SidecarFiles.swift`). Sidecars from before the split (history inline) still load and move their
   history out on the next save. Decoding is tolerant, so older sidecars still load when new fields are
   added. Keep it that way when you add settings: give new fields defaults.
+- **Virtual copies** (`Model/VirtualCopies.swift`): copy N of a photo is the photo's file URL with a
+  `#copyN` fragment, so it is a distinct `Photo` wherever photos are keyed by URL, while sharing the
+  photo's `PhotoRef` (collections, last import, fingerprints and learned edits stay per file).
+  Its sidecars are `<filename>.copyN.json` / `.copyN.history.json`; the main file is written even when
+  empty, because the scan finds copies by those files. Anything that reads pixels or shows the file
+  uses `VirtualCopies.file(_:)` / `Photo.fileURL`.
 - **Catalog:** `~/Library/Application Support/Halfstop/catalog.json` lists imported folders and
   collections, plus the samples "Learn from my edits" measured for edited photos (`styleSamples`).
   A photo is identified by `PhotoRef` (folder identity plus relative path), so moving a folder only

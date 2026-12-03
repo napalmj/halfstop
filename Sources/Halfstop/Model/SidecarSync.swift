@@ -372,7 +372,7 @@ final class SidecarSync: @unchecked Sendable {
     /// save was scheduled (`epoch`).
     func save(_ sidecar: Sidecar, for url: URL, history: Bool, epoch: Int) -> SaveOutcome {
         do {
-            return try SidecarLock.with(url, exclusive: true, create: !sidecar.isEmpty) {
+            return try SidecarLock.with(url, exclusive: true, create: !sidecar.isEmpty || VirtualCopies.number(url) != 0) {
                 guard self.epoch(url) == epoch else { return .superseded }
                 if let known = state(url), let change = changeOnDisk(url, known: known) { return .changedOnDisk(change) }
                 // The files are as last known (just checked): a history file left as is needn't be read again.

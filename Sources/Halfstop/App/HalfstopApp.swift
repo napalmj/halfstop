@@ -32,6 +32,7 @@ struct HalfstopApp: App {
     init() {
         SelfTest.runIfRequested()
         Bench.runIfRequested()
+        Soak.runIfRequested()
         // Before the library and settings are read.
         LegacyNames.migrateAppData()
         let store = LibraryStore(catalogURL: Snapshot.catalogOverride ?? Catalog.defaultURL)
@@ -155,7 +156,7 @@ struct ContentView: View {
         .alert(TrashText.title(store.trashRequest),
                isPresented: Binding(get: { store.trashRequest != nil }, set: { if !$0 { store.trashRequest = nil } }),
                presenting: store.trashRequest) { request in
-            Button("Move to Trash", role: .destructive) {
+            Button(TrashText.button(request), role: .destructive) {
                 store.trashFailures = store.moveToTrash(request.urls)
                 store.trashRequest = nil
             }
@@ -171,6 +172,7 @@ struct ContentView: View {
         }
         .onAppear {
             SubjectDetector.shared.onDetected = { _ in renderer.bump() }
+            TeethDetector.shared.onDetected = { _ in renderer.bump() }
             Snapshot.run(store: store, renderer: renderer)
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in
                 if event.type == .keyUp { return KeyHandler.handleUp(event, store: store) ? nil : event }
@@ -180,26 +182,68 @@ struct ContentView: View {
     }
 }
 
-/// Wording for the Move to Trash warning.
+/// Wording for the Move to Trash warning. Virtual copies are removed rather than trashed: only
+/// their edits go to the Trash, and the photo file stays.
 enum TrashText {
+    /// The photo files a request trashes, and the copies it removes on their own (a copy whose
+    /// photo is trashed too goes with it).
+    static func parts(_ r: TrashRequest) -> (files: [URL], copies: [URL]) {
+        let files = r.urls.filter { VirtualCopies.number($0) == 0 }
+        let trashed = Set(files)
+        let copies = r.urls.filter { VirtualCopies.number($0) != 0 && !trashed.contains(VirtualCopies.file($0)) }
+        return (files, copies)
+    }
+
+    /// The menu item: "Move to Trash…", or "Remove Copy…" when only copies are picked.
+    static func menuTitle(_ items: [Photo]) -> String {
+        if !items.isEmpty, items.allSatisfy(\.isCopy) {
+            return items.count > 1 ? "Remove \(items.count) Copies…" : "Remove Copy…"
+        }
+        return items.count > 1 ? "Move \(items.count) Photos to Trash…" : "Move to Trash…"
+    }
+
+    static func button(_ r: TrashRequest) -> String {
+        parts(r).files.isEmpty ? (parts(r).copies.count > 1 ? "Remove Copies" : "Remove Copy") : "Move to Trash"
+    }
+
     static func title(_ r: TrashRequest?) -> String {
         guard let r else { return "Move to Trash?" }
-        let n = r.urls.count
+        let (files, copies) = parts(r)
+        let c = copies.count
+        let copyText = c == 1 ? "1 copy" : "\(c) copies"
+        guard !files.isEmpty else { return c == 1 ? "Remove this copy?" : "Remove \(copyText)?" }
+        let n = files.count
         let what = r.rejectedOnly ? (n == 1 ? "rejected photo" : "rejected photos") : (n == 1 ? "photo" : "photos")
-        return "Move \(n) \(what) to the Trash?"
+        return c == 0 ? "Move \(n) \(what) to the Trash?" : "Move \(n) \(what) to the Trash and remove \(copyText)?"
     }
 
     static func message(_ r: TrashRequest, photos: [Photo]) -> String {
-        let names = r.urls.map(\.lastPathComponent)
-        let wanted = Set(r.urls)
+        let (files, copies) = parts(r)
+        let putBack = "\n\nYou can put them back from the Trash in Finder until you empty it."
+        guard !files.isEmpty else {
+            let only = copies.first.map { "Copy \(VirtualCopies.number($0)) of “\($0.lastPathComponent)”" } ?? "This copy"
+            return (copies.count == 1
+                ? "\(only) and its edits will be removed. The photo itself and its other versions stay."
+                : "These copies and their edits will be removed. The photos themselves and their other versions stay.")
+                + "\n\nThe edits go to the Trash in Finder until you empty it."
+        }
+        let names = files.map(\.lastPathComponent)
+        let wanted = Set(files)
         let edited = photos.filter { wanted.contains($0.url) && !$0.adjustments.isDefault }.count
         var text = names.count == 1
             ? "“\(names[0])” will be moved from its folder to the Trash, along with its Halfstop edits."
             : "\(list(names)) will be moved from their folders to the Trash, along with their Halfstop edits."
         if edited > 0 && names.count > 1 { text += " \(edited) of them \(edited == 1 ? "has" : "have") edits." }
         let one = names.count == 1
+        let theirCopies = photos.filter { $0.isCopy && wanted.contains($0.fileURL) }.count
+        if theirCopies > 0 {
+            text += " \(one ? "Its" : "Their") \(theirCopies == 1 ? "copy goes" : "\(theirCopies) copies go") too."
+        }
+        if !copies.isEmpty {
+            text += " \(copies.count == 1 ? "1 other copy is" : "\(copies.count) other copies are") removed; \(copies.count == 1 ? "its photo stays" : "their photos stay")."
+        }
         text += one ? " It’s also removed from your collections." : " They’re also removed from your collections."
-        text += "\n\nYou can put \(one ? "it" : "them") back from the Trash in Finder until you empty it."
+        text += one && copies.isEmpty ? "\n\nYou can put it back from the Trash in Finder until you empty it." : putBack
         return text
     }
 
@@ -386,6 +430,15 @@ struct HalfstopCommands: Commands {
             Button("Reset All Adjustments") { store.resetAdjustments() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
             Divider()
+            Button(store.selectedPhotos.count > 1 ? "Duplicate \(store.selectedPhotos.count) Photos" : "Duplicate") {
+                store.duplicate(store.selectedPhotos)
+            }
+                .keyboardShortcut("d", modifiers: .command)
+                .disabled(store.selectedPhotos.isEmpty)
+            Button("Duplicate Without Edits") { store.duplicate(store.selectedPhotos, keepEdits: false) }
+                .keyboardShortcut("d", modifiers: [.command, .option])
+                .disabled(store.selectedPhotos.isEmpty)
+            Divider()
             Button("Deselect All") { store.deselectAll() }
                 .keyboardShortcut("a", modifiers: [.command, .option])
                 .disabled(store.selection.isEmpty)
@@ -400,13 +453,21 @@ struct HalfstopCommands: Commands {
                 }
             }
             .disabled(store.targets.isEmpty)
+            Menu("Apply Theme") {
+                ForEach(PhotoTheme.allCases) { theme in
+                    Button(theme.name) { store.applyTheme(theme, to: store.targets) }
+                }
+                Divider()
+                Button("Remove Theme") { store.applyTheme(nil, to: store.targets) }
+            }
+            .disabled(store.targets.isEmpty || store.batchAuto != nil)
             Divider()
             Button("Save Preset…") { store.showSavePreset = true }
             Divider()
             Button("Add to Target Collection") { store.addSelectionToTarget() }
                 .disabled(store.targetCollection == nil)
             Divider()
-            Button(store.selectedPhotos.count > 1 ? "Move \(store.selectedPhotos.count) Photos to Trash…" : "Move to Trash…") {
+            Button(TrashText.menuTitle(store.selectedPhotos)) {
                 store.requestTrash(store.selectedPhotos)
             }
                 .keyboardShortcut(.delete, modifiers: .command)

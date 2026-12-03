@@ -99,7 +99,7 @@ final class PreviewZoomContext {
 }
 
 /// Pinch, scroll and two-finger double-tap over the preview:
-/// - a pinch on the trackpad zooms around the pointer;
+/// - a pinch on the trackpad zooms around the pointer (with a brush out, it sizes the brush);
 /// - a mouse's scroll wheel zooms around the pointer (so does a trackpad with ⌘ or ⌥ held);
 /// - two-finger scrolling on the trackpad pans while zoomed in;
 /// - a two-finger double-tap (smart zoom) toggles between fit and 100%.
@@ -129,6 +129,11 @@ final class PreviewZoomEvents {
         let content = context.content, bounds = context.bounds
         switch event.type {
         case .magnify:
+            // With a brush out, a pinch sizes the brush instead (zoom with the wheel, or ⌘/⌥ + scroll).
+            if store.activeMask?.kind == .brush || store.refineMode != nil {
+                store.brushSize = min(0.25, max(0.005, store.brushSize * (1 + event.magnification)))
+                return true
+            }
             store.zoom.zoom(by: 1 + event.magnification, anchor: anchor, content: content, in: bounds, maxScale: context.maxScale)
             return true
         case .smartMagnify:

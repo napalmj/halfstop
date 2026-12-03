@@ -14,22 +14,33 @@ enum SidecarFiles {
 
     /// `<folder>/.halfstop/`, after moving any sidecars saved under the app's old name.
     static func folder(for photo: URL) -> URL {
-        let parent = photo.deletingLastPathComponent()
+        let parent = VirtualCopies.file(photo).deletingLastPathComponent()
         let dir = parent.appendingPathComponent(folderName, isDirectory: true)
         LegacyNames.migrateSidecars(in: parent, to: dir)
         return dir
     }
 
+    /// `<name>.json`, or `<name>.copyN.json` for a virtual copy (see `VirtualCopies`).
     static func mainURL(for photo: URL) -> URL {
-        folder(for: photo).appendingPathComponent(photo.lastPathComponent + ".json")
+        folder(for: photo).appendingPathComponent(stem(photo) + ".json")
     }
 
     static func historyURL(for photo: URL) -> URL {
-        folder(for: photo).appendingPathComponent(photo.lastPathComponent + ".history.json")
+        folder(for: photo).appendingPathComponent(stem(photo) + ".history.json")
     }
 
-    /// Every sidecar file a photo can have (for renames and trashing).
+    private static func stem(_ photo: URL) -> String {
+        VirtualCopies.file(photo).lastPathComponent + VirtualCopies.sidecarInfix(VirtualCopies.number(photo))
+    }
+
+    /// Every sidecar file a photo (or one copy of it) can have.
     static func all(for photo: URL) -> [URL] { [mainURL(for: photo), historyURL(for: photo)] }
+
+    /// The sidecar files of a photo file and of all its virtual copies (for renames and trashing).
+    static func allWithCopies(for file: URL) -> [URL] {
+        let plain = VirtualCopies.file(file)
+        return all(for: plain) + VirtualCopies.copies(of: plain).flatMap { all(for: VirtualCopies.url(plain, copy: $0)) }
+    }
 
     enum Failure: LocalizedError {
         /// The sidecar folder or file is a link, or isn't what it should be: refused, so a planted
@@ -46,7 +57,7 @@ enum SidecarFiles {
     /// Throws unless the photo's sidecar folder is a real folder (or doesn't exist yet) directly
     /// in the photo's folder, and `file`, if it exists, is a regular file rather than a link.
     static func checkSafe(_ file: URL, for photo: URL) throws {
-        let parent = photo.deletingLastPathComponent()
+        let parent = VirtualCopies.file(photo).deletingLastPathComponent()
         let dir = parent.appendingPathComponent(folderName, isDirectory: true)
         guard file.deletingLastPathComponent().standardizedFileURL.path == dir.standardizedFileURL.path else {
             throw Failure.unsafeLocation(file.path)
@@ -147,7 +158,8 @@ enum SidecarFiles {
         try checkSafe(main, for: photo)
         try checkSafe(hist, for: photo)
         let fm = FileManager.default
-        if sidecar.isEmpty {
+        // A copy's file is what makes it exist, so it's kept even with nothing in it.
+        if sidecar.isEmpty && VirtualCopies.number(photo) == 0 {
             for url in [main, hist] where LibraryFiles.kind(url) != nil { try fm.removeItem(at: url) }
             return SidecarRevision(main: nil, history: nil)
         }

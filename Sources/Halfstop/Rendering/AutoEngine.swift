@@ -122,6 +122,7 @@ final class AutoEngine: @unchecked Sendable {
     private var results: [Key: AutoResult] = [:]
     private var resultOrder: [Key] = []
     private var measurements = 0
+    private var readings: [Key: ThemeReading] = [:]
     private static let sourceLimit = 2
     private static let resultLimit = 64
 
@@ -138,10 +139,34 @@ final class AutoEngine: @unchecked Sendable {
         queue.sync { compute(request) }
     }
 
+    /// What a theme reads from the photo as `adjustments` crop it (cached like the auto results).
+    func themeReading(url: URL, adjustments: Adjustments) async -> ThemeReading? {
+        await withCheckedContinuation { c in
+            queue.async { c.resume(returning: self.computeReading(url: url, adjustments: adjustments)) }
+        }
+    }
+
+    /// Blocking version for the command line and the self-test. Never call it on the main thread in the app.
+    func themeReadingNow(url: URL, adjustments: Adjustments) -> ThemeReading? {
+        queue.sync { computeReading(url: url, adjustments: adjustments) }
+    }
+
+    private func computeReading(url: URL, adjustments: Adjustments) -> ThemeReading? {
+        dispatchPrecondition(condition: .onQueue(queue))
+        let request = AutoRequest(url: url, kind: .auto, adjustments: adjustments)
+        let key = Key(request: request, stamp: Self.stamp(url))
+        if let hit = readings[key] { return hit }
+        guard let auto = compute(request), let source = source(for: key.stamp) else { return nil }
+        let reading = ThemeReading.measure(source: source, auto: auto, crop: adjustments.crop)
+        if readings.count >= Self.resultLimit { readings.removeAll() }
+        readings[key] = reading
+        return reading
+    }
+
     /// Forgets results (and with `sources`, the decodes too), for benchmarking cold and warm paths.
     func clear(sources clearSources: Bool = false) {
         queue.sync {
-            results = [:]; resultOrder = []
+            results = [:]; resultOrder = []; readings = [:]
             if clearSources { sources = [] }
         }
     }

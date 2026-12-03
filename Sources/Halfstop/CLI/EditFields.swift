@@ -201,6 +201,7 @@ enum EditFields {
             "cropped": .bool(a.crop.rect != .full),
             "crop_aspect": .string(a.crop.aspect.label),
             "masks": .int(a.masks.count),
+            "theme": a.theme.map { .string($0.theme.rawValue) } ?? .null,
             "tone_curve_edited": .bool(!a.curveIsIdentity),
             "hsl_edited": .bool(!a.hsl.allSatisfy(\.isNeutral)),
             "color_grading_edited": .bool(!a.grading.isNeutral),
@@ -216,6 +217,7 @@ enum EditFields {
         if a.crop.rect != .full { parts.append("cropped (\(a.crop.aspect.label))") }
         if a.crop.angle != 0 { parts.append(String(format: "straightened %.1f°", a.crop.angle)) }
         if !a.masks.isEmpty { parts.append("\(a.masks.count) mask\(a.masks.count == 1 ? "" : "s")") }
+        if let t = a.theme { parts.append("theme \(t.theme.name) \(Int((t.amount * 100).rounded()))%") }
         if !a.curveIsIdentity { parts.append("tone curve") }
         if !a.hsl.allSatisfy(\.isNeutral) { parts.append("HSL") }
         if !a.grading.isNeutral { parts.append("color grading") }

@@ -17,6 +17,28 @@ All notable changes to Halfstop are listed here. The format follows
   drags low-key, high-key or night photos toward middle gray.
 
 ### Added
+- Virtual copies: **Photo ▸ Duplicate** (⌘D, also in the library's right-click menu) makes another
+  version of a photo with its own edits, rating, flag, history and snapshots, reading the same file,
+  so no disk space goes to pixels. **Duplicate Without Edits** (⌥⌘D) starts it from the unedited photo.
+  Copies sit right after their photo with a "Copy 2" tag; the photo shows how many versions it has.
+  They go along with their photo in collections, and export as `<name>-2.jpg`. Removing a copy only
+  takes its edits (to the Trash); trashing the photo takes its copies too. Each copy's edits are in
+  `.halfstop/<name>.copy2.json`, which is how the library finds it again.
+- Whiten teeth: when a photo has an open-mouthed face, the Quick panel shows a Portrait section with
+  one slider that takes the yellow out of the teeth and lifts them a little, plus Show mask. It drives
+  a new automatic Teeth mask (Apple Vision face landmarks, narrowed to bright, not-red pixels so lips,
+  gums and tongue stay out), which Detailed shows with Whiten, softness and a face picker. Also in
+  `halfstop masks` as `"kind": "teeth"`.
+- Themes: one-click looks that read each photo before editing it (where the light comes from, the
+  faces, how bright the scene is) and place their own glow and shade to suit it. Cinematic, Golden
+  hour, Vintage, Film, Moody, Bright and airy, and Black and white, each with an Amount slider. They
+  are in the Quick panel, which previews each theme on the photo, in the library's right-click menu
+  and the Photo menu for many photos at once, and in `halfstop theme`. Switching themes replaces the
+  last one, and taking one off keeps changes made since.
+- `halfstop masks` lists a photo's masks, or adds (`--add`), replaces (`--replace`) or removes
+  (`--clear`) them from a JSON file in Halfstop's own mask format: radial, linear, subject and sky
+  masks with their own light and color sliders. Each change is one undoable step. Unknown fields are
+  refused and values are clamped like the sliders. `halfstop help masks` describes every field.
 - Auto and presets for many photos at once: select photos in the library, then right-click ▸
   Auto, Auto Tone, Auto White Balance or Apply Preset, or press ⇧⌘A for Auto. Each photo gets its
   own undoable step; the top bar shows progress and can stop the run.

@@ -41,6 +41,14 @@ The sidebar lists **All photos**, **Last import**, your **Folders** and your **C
 - **Collections** are manual groups of photos. Create one in the sidebar, then drag photos onto it, or
   make it the target and press **B** to add the selection. A photo can be in many collections, and
   removing it from one (Delete while viewing the collection) does not delete the file.
+- **Virtual copies** let you keep more than one version of a photo, say a color one and a black and
+  white one. **Photo ▸ Duplicate** (**⌘D**, or right-click ▸ Duplicate) adds a copy right after the
+  photo, starting from its current edits, rating and flag; **Duplicate Without Edits** (**⌥⌘D**)
+  starts from the unedited photo. A copy has its own edits, history and snapshots but reads the same
+  file, so it takes no extra space. Copies show a **Copy 2** tag under their thumbnail, and the photo
+  itself shows how many versions it has. They go along with their photo into collections and export
+  as `<name>-2.jpg`. **⌘⌫** on a copy reads **Remove Copy…**: only that copy's edits go, never the
+  photo. Trashing the photo itself takes its copies with it.
 
 ## Editing
 
@@ -181,10 +189,53 @@ Masks apply adjustments to part of the photo, each with its own sliders.
   **⇧-drag** adds another shape to the same mask, and each shape can add, subtract or intersect.
 - **Subject** (Apple Vision) and **sky**: detected automatically. For subject masks, click the
   subjects on the photo to include or leave them out. Grow, shrink and soften the result as needed.
+- **Teeth** (Apple Vision): the teeth in each open mouth. Vision finds the inner edge of the lips,
+  and the mask keeps only the bright, not-red pixels inside it, so lips, gums, tongue and dark gaps
+  stay out. **Whiten** sets the mask's Saturation and Exposure together; click a face on the photo
+  to include or leave it out. Faces are numbered left to right.
 - Any mask can be **refined** with add or subtract brush strokes.
 - **Limit to** narrows any mask to a **Brightness** range (Low, High, Smoothness) or a **Color**:
   click the photo to pick it, then set the **Tolerance**. Turn on the overlay to see what's kept.
 - **O** shows or hides the red overlay that displays the mask.
+
+### Whiten teeth
+
+When a photo has a face with an open mouth, the Quick panel shows a **Portrait** section with a
+**Whiten teeth** slider. It takes the yellow out of the teeth (Saturation down to −60) and lifts them
+a little (Exposure up to +0.3), so even 100 stays well short of pure white. **Show mask** draws what it
+covers in red. The slider adds a **Teeth** mask, which you can fine-tune in Detailed: soften its edge,
+pick faces, or change its sliders directly.
+
+### Themes
+
+The **Themes** section of the Quick panel puts a whole look on the photo in one click. Each tile
+previews its theme on the photo you're editing.
+
+A theme reads the photo before it edits it. It finds the side the light comes from (whichever side
+of the frame is brighter), the faces, and whether the photo is bright, dark or in between. Then it
+places local light to suit it: a warm glow from the top corner on the light's side, reaching
+across the faces, and shade on the other side and low in the frame that fades out before the
+nearest face. Photos shot from above, or with even light top to bottom, get no shade from below.
+Last, it sets the theme's color and tone: curve, color grading, HSL, grain and vignette.
+
+| Theme | Look |
+|---|---|
+| Cinematic | Warm directional glow and shade, teal shadows and warm highlights |
+| Golden hour | A low, warm sun from the light's side, haze in the glow, warm skin, lifted shadows |
+| Vintage | An old print: faded blacks, yellowed highlights, muted color, grain, soft vignette |
+| Film | Matte blacks, gentle contrast, teal shadows, fine grain |
+| Moody | A darker frame with deep shadows and muted greens; faces kept bright |
+| Bright and airy | Lifted shadows, soft contrast, clean whites, pastel color |
+| Black and white | Skin rendered bright, skies darker, grain, the light side kept brighter |
+
+- **Amount** sets how strong the theme is. Under it, the panel says what the theme read
+  ("Light from the upper right, 2 faces").
+- Picking another theme replaces the one on the photo instead of piling on. **None** or **Reset**
+  takes it off. Changes you make after a theme are kept when you switch or remove it.
+- The theme's masks show in the mask list, named after it, so you can fine-tune them. Your crop,
+  removed spots and other masks stay as they are.
+- For many photos, select them in the library, then right-click ▸ **Apply Theme** (also in the
+  **Photo** menu). Each photo is read on its own and gets its own undoable step.
 
 ### History and snapshots
 
@@ -197,8 +248,8 @@ time. **Snapshots ▸ Save** keeps a named version that survives trimming and cl
 
 - **Photo ▸ Save Preset…** stores the current look. If the photo has masks, tick **Include the
   masks** to save them too: applying the preset then adds them to each photo, next to any masks it
-  already has. Subject and sky masks are found again on each photo (every subject, not just the ones
-  you picked); drawn masks (brush, linear, radial) keep their place in the frame. Presets never carry
+  already has. Subject, sky and teeth masks are found again on each photo (every subject or face, not
+  just the ones you picked); drawn masks (brush, linear, radial) keep their place in the frame. Presets never carry
   the crop or removed spots.
 - **Apply a preset** from **Presets** under the editor's panel, or to many photos at once: select
   them in the library, then right-click ▸ **Apply Preset** (or **Photo ▸ Apply Preset**).
@@ -236,6 +287,8 @@ Halfstop.app, run the line again. To remove the tool, delete `~/.local/bin/halfs
 | `halfstop info <photo>…` | Size, RAW or not, rating, slider values, history, and an analysis: brightness percentiles, mean color, scene type, faces, horizon, and the angle Auto straighten would set |
 | `halfstop get <photo>…` | The current slider values and where the photo is in its history |
 | `halfstop set <photo>… name=value…` | Changes sliders: `exposure=0.5` sets a value, `exposure+=0.3` and `contrast-=10` change it. Optional `--label "Warmer"` names the step |
+| `halfstop masks <photo>…` | Lists masks; `--add` or `--replace <file.json>` sets local light and color (radial, linear, subject, sky, teeth), `--clear` removes them |
+| `halfstop theme <photo>…` | Says which theme the photo has and what a theme reads from it; `--apply cinematic` (or `golden-hour`, `vintage`, `film`, `moody`, `bright-airy`, `black-white`) puts one on, `--amount 60` sets its strength, `--remove` takes it off |
 | `halfstop auto <photo>…` | ✦ Auto, exactly as in the app (including Learn from my edits, if it's on) |
 | `halfstop straighten <photo>…` | Auto straighten. Prints "No horizon found" and changes nothing if there's no clear horizon |
 | `halfstop undo <photo>…`, `halfstop redo <photo>…` | One step back or forward in the photo's history |
@@ -245,8 +298,15 @@ Halfstop.app, run the line again. To remove the tool, delete `~/.local/bin/halfs
 The sliders are `temperature`, `tint`, `exposure` (in EV, -5 to 5), `contrast`, `highlights`,
 `shadows`, `whites`, `blacks`, `vibrance`, `saturation`, `vignette` (each -100 to 100),
 `sharpening` and `noise_reduction` (0 to 100). Values outside the range are clamped, and the tool
-says so. Masks, crop, tone curves, HSL and hue curves, color grading, removed spots and the lens
-profile and fringing switches can't be changed from the command line.
+says so. Crop, tone curves, HSL and hue curves, color grading, removed spots and the lens
+profile and fringing switches can't be changed from the command line, except by a theme.
+
+`halfstop masks <photo>` lists a photo's masks. `--add <file.json>` adds masks from a file,
+`--replace <file.json>` swaps all of them, and `--clear` removes them, each as one undoable step.
+The file uses the same format Halfstop saves: radial, linear, subject, sky and teeth masks with their
+own light and color sliders, so an agent can light faces, darken a sky, warm a background or whiten
+teeth.
+`halfstop help masks` describes every field.
 
 Several photos at once work, shell patterns too (`halfstop auto trip/*.jpg`). If one photo can't be
 done (not found, not a photo), the tool says why and carries on with the rest. Add `--json` for
@@ -312,6 +372,7 @@ the `.halfstop` folder too if you want to keep its edits.
 ## Where Halfstop keeps things
 
 - Edits, ratings and flags: `<photo folder>/.halfstop/<filename>.json`; edit history: `<filename>.history.json` next to it
+- Virtual copies: `<filename>.copy2.json` (and `.copy2.history.json`), one pair per copy, next to the photo's own. Deleting one removes that copy
 - Library index (folders, collections, what ✦ Auto learned from your edits): `~/Library/Application Support/Halfstop/catalog.json`
 - Presets: `~/Library/Application Support/Halfstop/presets.json`
 

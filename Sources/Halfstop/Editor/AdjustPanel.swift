@@ -118,6 +118,8 @@ private struct QuickPanel: View {
             ScopedSlider(title: "Saturation", global: \.saturation)
             ScopedSlider(title: "Vignette", global: \.vignette)
         }
+        ThemesSection()
+        PortraitSection()
         CropButtonRow()
         HStack {
             Text("Need masks, curves or color wheels?")
@@ -130,6 +132,190 @@ private struct QuickPanel: View {
                 .foregroundStyle(Theme.accent)
         }
         .padding(16)
+    }
+}
+
+/// Face tools, shown only when the photo has an open mouth (or already has a teeth mask).
+/// Whiten teeth drives the photo's Teeth mask, which Detailed shows for fine-tuning.
+private struct PortraitSection: View {
+    @Environment(LibraryStore.self) private var store
+    @Environment(PreviewRenderer.self) private var renderer
+    @AppStorage("sec.portrait") private var expanded = true
+
+    var body: some View {
+        let url = store.current?.url
+        // Re-read detection when the renderer reports it finished.
+        let _ = renderer.generation
+        let mask = store.teethMask
+        let found = url.flatMap { TeethDetector.shared.mouths($0) } ?? []
+        // A VStack, not a Group: a task on an empty Group never runs, and detection must start
+        // while the section is still hidden.
+        VStack(spacing: 0) {
+            if mask != nil || !found.isEmpty {
+                let whiten = mask?.whiten ?? 0
+                PanelSection(title: "Portrait", expanded: $expanded, isModified: whiten > 0, onReset: {
+                    guard let id = mask?.id else { return }
+                    store.checkpoint()
+                    store.setWhiten(0, mask: id)
+                }) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        AdjustSlider(title: "Whiten teeth", value: whiten, range: 0...100, format: { "\(Int($0.rounded()))" },
+                                     onBegin: { store.beginWhiten() },
+                                     onChange: { v in
+                                         guard let id = store.teethMask?.id ?? store.beginWhiten() else { return }
+                                         store.setWhiten(v, mask: id)
+                                     })
+                        HStack {
+                            Text(found.count > 1 ? "\(found.count) smiles found" : "Takes out yellow and lifts the teeth a little.")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Theme.secondary)
+                            Spacer()
+                            Toggle("Show mask", isOn: Binding(
+                                get: { mask != nil && store.peekMaskID == mask?.id },
+                                set: { on in
+                                    let id = mask?.id ?? (on ? store.beginWhiten() : nil)
+                                    store.peekMaskID = on ? id : nil
+                                }))
+                                .toggleStyle(.checkbox)
+                                .font(.system(size: 11))
+                        }
+                        if mask != nil {
+                            HStack {
+                                Text("Edges, faces and more in Detailed.")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Theme.secondary)
+                                Spacer()
+                                Button("Teeth mask") {
+                                    store.panelTab = .detailed
+                                    store.activeMaskID = store.teethMask?.id
+                                }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(Theme.accent)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
+                }
+            }
+        }
+        .task(id: url) {
+            if let url { TeethDetector.shared.prepare(url) }
+        }
+    }
+}
+
+/// One-click themes: a tile per theme previewing it on this photo, Amount, and what it read.
+private struct ThemesSection: View {
+    @Environment(LibraryStore.self) private var store
+    @State private var expanded = true
+
+    var body: some View {
+        let state = store.current?.adjustments.theme
+        PanelSection(title: "Themes", expanded: $expanded, isModified: state != nil, onReset: { store.applyTheme(nil) }) {
+            VStack(alignment: .leading, spacing: 10) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
+                    ThemeTile(theme: nil)
+                    ForEach(PhotoTheme.allCases) { ThemeTile(theme: $0) }
+                }
+                if let state {
+                    AdjustSlider(title: "Amount", value: state.amount * 100, range: 0...100, defaultValue: 100,
+                                 format: { "\(Int($0.rounded()))%" },
+                                 onBegin: store.checkpoint,
+                                 onChange: { store.setThemeAmount($0 / 100) })
+                        .disabled(store.currentThemeReading == nil)
+                    Text("\(state.reading). \(state.theme.about.prefix(1).uppercased() + state.theme.about.dropFirst()).")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("Each theme reads the photo (where the light comes from, faces, brightness) and places its light to suit it.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 12)
+        }
+        .task(id: ThemeReadingKey(url: store.current?.url, crop: store.current?.adjustments.crop)) {
+            guard expanded else { return }
+            await store.loadThemeReading()
+        }
+        .onChange(of: expanded) { _, open in
+            if open { Task { await store.loadThemeReading() } }
+        }
+    }
+}
+
+private struct ThemeReadingKey: Equatable {
+    let url: URL?
+    let crop: CropSettings?
+}
+
+/// One theme as a small preview of this photo (nil: the photo without a theme).
+private struct ThemeTile: View {
+    @Environment(LibraryStore.self) private var store
+    let theme: PhotoTheme?
+    @State private var image: CGImage?
+
+    private struct Key: Equatable {
+        let url: URL
+        let adjustments: Adjustments
+    }
+
+    /// The photo's edits with this tile's theme (its current Amount kept), without the masks'
+    /// subject detection a thumbnail can't do.
+    private var preview: Key? {
+        guard let photo = store.current else { return nil }
+        let a = photo.adjustments
+        guard let theme else { return Key(url: photo.url, adjustments: ThemeEngine.remove(from: a)) }
+        if a.theme?.theme == theme { return Key(url: photo.url, adjustments: a) }
+        guard let reading = store.currentThemeReading else { return nil }
+        return Key(url: photo.url, adjustments: ThemeEngine.apply(theme, amount: a.theme?.amount ?? 1, reading: reading, to: a))
+    }
+
+    var body: some View {
+        let current = store.current?.adjustments.theme?.theme
+        let selected = current == theme
+        Button { store.applyTheme(theme) } label: {
+            VStack(spacing: 0) {
+                ZStack {
+                    Theme.panelRaised
+                    if let image {
+                        Image(decorative: image, scale: 1).resizable().interpolation(.medium).aspectRatio(contentMode: .fill)
+                    }
+                    if store.themeBusy != nil && store.themeBusy == theme { ProgressView().controlSize(.small) }
+                }
+                .frame(height: 46)
+                .clipped()
+                Text(theme?.name ?? "None")
+                    .font(.system(size: 10.5))
+                    .lineLimit(1)
+                    .foregroundStyle(selected ? Theme.text : Theme.secondary)
+                    .padding(.vertical, 3)
+                    .frame(maxWidth: .infinity)
+                    .background(Theme.panelRaised)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(selected ? Theme.accent : Color.clear, lineWidth: 1.5))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(store.current == nil || store.themeBusy != nil)
+        .help(theme.map { "\($0.name): \($0.about)" } ?? "No theme")
+        .task(id: preview) {
+            guard let key = preview else { return }
+            if let hit = ThumbnailService.shared.cached(url: key.url, adjustments: key.adjustments) { image = hit; return }
+            if image != nil {
+                try? await Task.sleep(for: .milliseconds(300))
+                if Task.isCancelled { return }
+            }
+            if let out = await ThumbnailService.shared.image(url: key.url, adjustments: key.adjustments), !Task.isCancelled {
+                image = out
+            }
+        }
     }
 }
 
@@ -410,7 +596,11 @@ private struct MaskSettings: View {
                 .font(.system(size: 11))
                 .foregroundStyle(Theme.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if mask.kind == .subject {
+            if mask.kind == .teeth {
+                AdjustSlider(title: "Whiten", value: mask.whiten, range: 0...100, format: whole,
+                             onBegin: store.checkpoint, onChange: { v in store.setWhiten(v, mask: mask.id) })
+            }
+            if mask.kind.picksDetections {
                 SubjectPicker(mask: mask, generation: renderer.generation)
             }
             ShapeList(mask: mask)
@@ -497,6 +687,7 @@ private struct MaskSettings: View {
         case .brush: "Paint on the photo. Hold ⌥ to erase. [ and ] change size."
         case .subject: "People and objects detected automatically. Click one on the photo to include or exclude it."
         case .sky: "Bright, blue areas toward the top of the frame."
+        case .teeth: "Teeth in open mouths, found on each face. Whiten sets this mask's Saturation and Exposure; click a face to include or exclude it."
         }
     }
 }
@@ -623,18 +814,26 @@ private struct ShapeList: View {
     }
 }
 
-/// Chips for each detected subject.
+/// Chips for each detected subject (or, for a teeth mask, each face with an open mouth).
 private struct SubjectPicker: View {
     @Environment(LibraryStore.self) private var store
     let mask: Mask
     /// Re-read detection state when the renderer reports progress.
     let generation: Int
 
+    private var faces: Bool { mask.kind == .teeth }
+    private var noun: String { faces ? "face" : "subject" }
+
+    private func count(_ url: URL) -> Int? {
+        faces ? TeethDetector.shared.mouths(url)?.count : SubjectDetector.shared.subjectCount(url)
+    }
+
     var body: some View {
         if let url = store.currentID {
-            if let count = SubjectDetector.shared.subjectCount(url) {
+            if let count = count(url) {
                 if count == 0 {
-                    Text("No subject found in this photo.").font(.system(size: 11.5)).foregroundStyle(.orange)
+                    Text(faces ? "No open mouth found in this photo." : "No subject found in this photo.")
+                        .font(.system(size: 11.5)).foregroundStyle(.orange)
                 } else {
                     let included = Set(mask.subjects ?? Array(1...count))
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 4) {
@@ -646,17 +845,17 @@ private struct SubjectPicker: View {
                         ForEach(1...count, id: \.self) { n in
                             Button("\(n)") { store.setSubject(n, included: !included.contains(n), count: count) }
                                 .buttonStyle(ChipStyle(selected: mask.subjects != nil && included.contains(n)))
-                                .help(included.contains(n) ? "Exclude subject \(n)" : "Include subject \(n)")
+                                .help(included.contains(n) ? "Exclude \(noun) \(n)" : "Include \(noun) \(n)")
                         }
                     }
-                    Text("\(included.count) of \(count) subjects included")
+                    Text("\(included.count) of \(count) \(noun)s included\(faces ? ", left to right" : "")")
                         .font(.system(size: 10.5))
                         .foregroundStyle(Theme.secondary)
                 }
             } else {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Text("Finding subjects…").font(.system(size: 11.5)).foregroundStyle(Theme.secondary)
+                    Text(faces ? "Finding faces…" : "Finding subjects…").font(.system(size: 11.5)).foregroundStyle(Theme.secondary)
                 }
             }
         }
