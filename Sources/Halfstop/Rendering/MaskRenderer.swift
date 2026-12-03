@@ -25,6 +25,9 @@ enum MaskRenderer {
                 ? SubjectDetector.shared.maskSync(for: url, base: base, size: size, subjects: mask.subjects)
                 : SubjectDetector.shared.mask(for: url, base: canDetect ? base : nil, size: size, subjects: mask.subjects)
         case .sky: m = sky(base, size: size)
+        case .teeth:
+            // Mouths are found on the file itself, so any stand-in image can use them.
+            m = TeethDetector.shared.mask(for: url, base: base, size: size, faces: mask.subjects, exporting: exporting)
         }
         m = m?.cropped(to: extent)
         if let mm = m, mask.kind.isAutomatic {
@@ -54,7 +57,8 @@ enum MaskRenderer {
         if mask.invert { out = out.applyingFilter("CIColorInvert").cropped(to: extent) }
         if refines {
             let version = mask.kind == .subject ? SubjectDetector.shared.version(url) : 0
-            let cacheable = mask.kind != .sky
+            // Sky and teeth are read from the pixels under them, so they change with every edit.
+            let cacheable = mask.kind != .sky && mask.kind != .teeth
             var unrefined = mask
             unrefined.strokes = []
             out = refine(out, strokes: mask.strokes, size: size, maskID: mask.id,

@@ -171,6 +171,7 @@ struct ContentView: View {
         }
         .onAppear {
             SubjectDetector.shared.onDetected = { _ in renderer.bump() }
+            TeethDetector.shared.onDetected = { _ in renderer.bump() }
             Snapshot.run(store: store, renderer: renderer)
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { event in
                 if event.type == .keyUp { return KeyHandler.handleUp(event, store: store) ? nil : event }

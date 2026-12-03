@@ -181,10 +181,22 @@ Masks apply adjustments to part of the photo, each with its own sliders.
   **⇧-drag** adds another shape to the same mask, and each shape can add, subtract or intersect.
 - **Subject** (Apple Vision) and **sky**: detected automatically. For subject masks, click the
   subjects on the photo to include or leave them out. Grow, shrink and soften the result as needed.
+- **Teeth** (Apple Vision): the teeth in each open mouth. Vision finds the inner edge of the lips,
+  and the mask keeps only the bright, not-red pixels inside it, so lips, gums, tongue and dark gaps
+  stay out. **Whiten** sets the mask's Saturation and Exposure together; click a face on the photo
+  to include or leave it out. Faces are numbered left to right.
 - Any mask can be **refined** with add or subtract brush strokes.
 - **Limit to** narrows any mask to a **Brightness** range (Low, High, Smoothness) or a **Color**:
   click the photo to pick it, then set the **Tolerance**. Turn on the overlay to see what's kept.
 - **O** shows or hides the red overlay that displays the mask.
+
+### Whiten teeth
+
+When a photo has a face with an open mouth, the Quick panel shows a **Portrait** section with a
+**Whiten teeth** slider. It takes the yellow out of the teeth (Saturation down to −60) and lifts them
+a little (Exposure up to +0.3), so even 100 stays well short of pure white. **Show mask** draws what it
+covers in red. The slider adds a **Teeth** mask, which you can fine-tune in Detailed: soften its edge,
+pick faces, or change its sliders directly.
 
 ### Themes
 
@@ -228,8 +240,8 @@ time. **Snapshots ▸ Save** keeps a named version that survives trimming and cl
 
 - **Photo ▸ Save Preset…** stores the current look. If the photo has masks, tick **Include the
   masks** to save them too: applying the preset then adds them to each photo, next to any masks it
-  already has. Subject and sky masks are found again on each photo (every subject, not just the ones
-  you picked); drawn masks (brush, linear, radial) keep their place in the frame. Presets never carry
+  already has. Subject, sky and teeth masks are found again on each photo (every subject or face, not
+  just the ones you picked); drawn masks (brush, linear, radial) keep their place in the frame. Presets never carry
   the crop or removed spots.
 - **Apply a preset** from **Presets** under the editor's panel, or to many photos at once: select
   them in the library, then right-click ▸ **Apply Preset** (or **Photo ▸ Apply Preset**).
@@ -267,7 +279,7 @@ Halfstop.app, run the line again. To remove the tool, delete `~/.local/bin/halfs
 | `halfstop info <photo>…` | Size, RAW or not, rating, slider values, history, and an analysis: brightness percentiles, mean color, scene type, faces, horizon, and the angle Auto straighten would set |
 | `halfstop get <photo>…` | The current slider values and where the photo is in its history |
 | `halfstop set <photo>… name=value…` | Changes sliders: `exposure=0.5` sets a value, `exposure+=0.3` and `contrast-=10` change it. Optional `--label "Warmer"` names the step |
-| `halfstop masks <photo>…` | Lists masks; `--add` or `--replace <file.json>` sets local light and color (radial, linear, subject, sky), `--clear` removes them |
+| `halfstop masks <photo>…` | Lists masks; `--add` or `--replace <file.json>` sets local light and color (radial, linear, subject, sky, teeth), `--clear` removes them |
 | `halfstop theme <photo>…` | Says which theme the photo has and what a theme reads from it; `--apply cinematic` (or `golden-hour`, `vintage`, `film`, `moody`, `bright-airy`, `black-white`) puts one on, `--amount 60` sets its strength, `--remove` takes it off |
 | `halfstop auto <photo>…` | ✦ Auto, exactly as in the app (including Learn from my edits, if it's on) |
 | `halfstop straighten <photo>…` | Auto straighten. Prints "No horizon found" and changes nothing if there's no clear horizon |
@@ -283,8 +295,9 @@ profile and fringing switches can't be changed from the command line, except by 
 
 `halfstop masks <photo>` lists a photo's masks. `--add <file.json>` adds masks from a file,
 `--replace <file.json>` swaps all of them, and `--clear` removes them, each as one undoable step.
-The file uses the same format Halfstop saves: radial, linear, subject and sky masks with their own
-light and color sliders, so an agent can light faces, darken a sky or warm a background.
+The file uses the same format Halfstop saves: radial, linear, subject, sky and teeth masks with their
+own light and color sliders, so an agent can light faces, darken a sky, warm a background or whiten
+teeth.
 `halfstop help masks` describes every field.
 
 Several photos at once work, shell patterns too (`halfstop auto trip/*.jpg`). If one photo can't be

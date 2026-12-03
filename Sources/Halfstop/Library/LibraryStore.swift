@@ -198,7 +198,10 @@ final class LibraryStore {
     private(set) var styleActive = false
     @ObservationIgnored private var pendingStyleSamples: [URL: DispatchWorkItem] = [:]
     @ObservationIgnored private var pendingCatalogSave: DispatchWorkItem?
-    var panelTab: PanelTab = .quick { didSet { if panelTab == .quick { activeMaskID = nil } } }
+    var panelTab: PanelTab = .quick { didSet { if panelTab == .quick { activeMaskID = nil } else { peekMaskID = nil } } }
+    /// Quick's "Show mask" for Whiten teeth: draws this mask's overlay without making it the
+    /// active mask (which would turn the Quick sliders local).
+    var peekMaskID: UUID?
     /// Mask currently being edited; nil = whole photo.
     var activeMaskID: UUID? {
         didSet {
@@ -1487,6 +1490,7 @@ final class LibraryStore {
         checkpoint()
         let count = photo.adjustments.masks.filter { $0.kind == kind }.count
         var mask = Mask(name: kind.isAutomatic && count == 0 ? kind.label : "\(kind.label) \(count + 1)", kind: kind)
+        if kind == .teeth { mask.softness = 10 }
         if kind == .sky { mask.name = count == 0 ? "Sky" : "Sky \(count + 1)" }
         edit { $0.masks.append(mask) }
         mask = photo.adjustments.masks.last ?? mask
@@ -1496,10 +1500,20 @@ final class LibraryStore {
     }
 
     /// Click on the photo with a subject mask: include or exclude the subject under the pointer.
+    /// With a teeth mask, the same for the face under the pointer.
     func toggleSubject(at p: NormPoint) {
-        guard let mask = activeMask, mask.kind == .subject, let url = currentID,
-              let count = SubjectDetector.shared.subjectCount(url), count > 0,
-              let hit = SubjectDetector.shared.subject(at: p, url: url) else { return }
+        guard let mask = activeMask, let url = currentID else { return }
+        let count: Int, hit: Int?
+        switch mask.kind {
+        case .subject:
+            count = SubjectDetector.shared.subjectCount(url) ?? 0
+            hit = SubjectDetector.shared.subject(at: p, url: url)
+        case .teeth:
+            count = TeethDetector.shared.mouths(url)?.count ?? 0
+            hit = TeethDetector.shared.mouth(at: p, url: url)
+        default: return
+        }
+        guard count > 0, let hit else { return }
         setSubject(hit, included: !(mask.subjects ?? Array(1...count)).contains(hit), count: count)
     }
 

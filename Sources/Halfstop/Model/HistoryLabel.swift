@@ -135,7 +135,7 @@ enum HistoryLabel {
                 let modeChanged = zip(old.shapes, m.shapes).contains { $0.mode != $1.mode }
                 out.append(modeChanged ? "\(m.name): shape mode" : "\(m.name): move shape")
             }
-            if old.subjects != m.subjects { out.append("\(m.name): choose subjects") }
+            if old.subjects != m.subjects { out.append("\(m.name): choose \(m.kind == .teeth ? "faces" : "subjects")") }
             if old.grow != m.grow { out.append("\(m.name): grow \(value(m.grow, ev: false))") }
             if old.softness != m.softness { out.append("\(m.name): softness \(value(m.softness, ev: false))") }
             if old.range != m.range {

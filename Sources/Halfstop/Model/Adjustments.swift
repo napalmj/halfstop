@@ -461,7 +461,7 @@ struct LocalAdjustments: Codable, Hashable {
 }
 
 enum MaskKind: String, Codable, CaseIterable, Identifiable {
-    case brush, linear, radial, subject, sky
+    case brush, linear, radial, subject, sky, teeth
     var id: String { rawValue }
 
     var label: String { rawValue.capitalized }
@@ -473,11 +473,15 @@ enum MaskKind: String, Codable, CaseIterable, Identifiable {
         case .radial: "circle.dashed"
         case .subject: "person.crop.rectangle"
         case .sky: "cloud.sun"
+        case .teeth: "mouth"
         }
     }
 
     /// Detected from the image rather than drawn.
-    var isAutomatic: Bool { self == .subject || self == .sky }
+    var isAutomatic: Bool { self == .subject || self == .sky || self == .teeth }
+
+    /// Found per photo (people, faces), so the picks of which ones don't carry over to other photos.
+    var picksDetections: Bool { self == .subject || self == .teeth }
 }
 
 /// A brush stroke. Points are normalized to the oriented image; radius is a fraction of its long edge.
@@ -609,7 +613,7 @@ struct Mask: Codable, Hashable, Identifiable {
     var strokes: [BrushStroke] = []
     /// Extra linear/radial shapes combined into this mask, in order.
     var shapes: [MaskShape] = []
-    // Subject: which detected subjects to include (1-based); nil = all of them.
+    // Subject and teeth: which detected subjects (or faces) to include (1-based); nil = all of them.
     var subjects: [Int]?
     // Automatic masks: expand (+) or shrink (-) the edge, -100...100; and soften it, 0...100.
     var grow: Double = 0
@@ -684,6 +688,23 @@ struct Mask: Codable, Hashable, Identifiable {
         softness = v(.softness, d.softness).clamped(to: EditLimits.softness)
         range = t.optional(.range, as: MaskRange.self)
         local = v(.local, d.local)
+    }
+}
+
+extension Mask {
+    /// Whiten 100 (teeth masks) takes this much saturation out and adds this much exposure (EV):
+    /// most of the yellow goes and the teeth lift a little, well short of pure white.
+    static let whitenSaturation = 60.0
+    static let whitenExposure = 0.3
+
+    /// Whiten, 0...100: read back from the mask's saturation; setting it sets saturation and exposure together.
+    var whiten: Double {
+        get { (-local.saturation / Self.whitenSaturation * 100).clamped(to: 0...100) }
+        set {
+            let v = newValue.clamped(to: 0...100) / 100
+            local.saturation = (-v * Self.whitenSaturation * 10).rounded() / 10
+            local.exposure = (v * Self.whitenExposure * 1000).rounded() / 1000
+        }
     }
 }
 
@@ -784,8 +805,8 @@ struct Adjustments: Codable, Hashable {
     }
 
     /// What a preset saved from these edits stores: everything but the crop, and the masks only
-    /// with `includeMasks`. Subject and sky masks are detected again on each photo the preset is
-    /// applied to (all subjects, since which ones were picked only makes sense on this photo);
+    /// with `includeMasks`. Subject, sky and teeth masks are detected again on each photo the preset is
+    /// applied to (all subjects and faces, since which ones were picked only makes sense on this photo);
     /// drawn masks keep their place in the frame.
     func presetLook(includeMasks: Bool) -> Adjustments {
         var look = self
@@ -793,7 +814,7 @@ struct Adjustments: Codable, Hashable {
         look.theme = nil
         look.masks = includeMasks ? masks.map { mask in
             var m = mask
-            if m.kind == .subject { m.subjects = nil }
+            if m.kind.picksDetections { m.subjects = nil }
             return m
         } : []
         return look

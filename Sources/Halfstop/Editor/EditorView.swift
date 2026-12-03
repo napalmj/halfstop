@@ -106,7 +106,7 @@ struct PreviewArea: View {
         // Show the red overlay when asked, while a mask is being drawn, or when the mask has no
         // adjustments yet (otherwise fresh brush strokes would be invisible).
         let wantsOverlay = store.showMaskOverlay || store.maskInteracting || (store.activeMask?.local.isNeutral ?? false)
-        let overlayID = wantsOverlay && !store.showBefore ? store.activeMaskID : nil
+        let overlayID = store.showBefore ? nil : (wantsOverlay ? store.activeMaskID : nil) ?? store.peekedMaskID
         let clipping = store.showClipping && overlayID == nil
         // Cropping always shows the whole frame.
         let zoom = store.isCropping ? PreviewZoom() : store.zoom
@@ -472,7 +472,7 @@ struct MaskOverlay: View {
             }
         }
 
-        if mask.kind == .subject && store.activeShapeID == nil { return .pickSubject }
+        if mask.kind.picksDetections && store.activeShapeID == nil { return .pickSubject }
         guard let active = activeShape else { return nil }
         // Empty space: a linear is redrawn from here; a radial moves here.
         return active.kind == .linear ? .redefine(active.id) : .center(active.id)

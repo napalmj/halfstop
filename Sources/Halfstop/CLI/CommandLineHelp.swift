@@ -26,7 +26,7 @@ enum CommandLineHelp {
                                            exposure+=0.3, contrast-=10) as one undoable step
           masks <photo>... [--add|--replace FILE | --clear]
                                            list masks, or add/replace them from a JSON file (local
-                                           light: radial, linear, subject, sky) as one undoable step
+                                           light: radial, linear, subject, sky, teeth) as one undoable step
           theme <photo>... [--apply NAME [--amount N] | --remove]
                                            a whole look built for each photo: reads where the light
                                            comes from and the faces, then sets color, tone and
@@ -144,14 +144,17 @@ enum CommandLineHelp {
             FILE is JSON: one mask object or an array of them, the same format Halfstop saves.
             Coordinates are 0-1 of the whole photo before cropping, top-left origin (so not the
             face boxes from `info`, which are of the photo as cropped, unless it isn't cropped).
-              kind      radial | linear | subject | sky (required)
+              kind      radial | linear | subject | sky | teeth (required)
               name      shown in the app's mask list
               invert    true applies it everywhere except the shape or subject
               enabled   false keeps it but switches it off
               radial:   center {x,y}, radiusX, radiusY (fractions of width and height), feather 0-1
               linear:   start {x,y} (fully applied) to end {x,y} (fades out)
               subject:  subjects [1,2...] picks detected people (1-based); leave it out for all
-              subject, sky: grow -100 to 100 (expand or shrink the edge), softness 0-100
+              teeth:    the teeth in open mouths, found on each face; subjects [1,2...] picks
+                        faces, left to right (1-based); leave it out for all. To whiten, use
+                        local saturation -60 and exposure 0.3 (that is Whiten 100 in the app)
+              subject, sky, teeth: grow -100 to 100 (expand or shrink the edge), softness 0-100
               local     {exposure, contrast, highlights, shadows, whites, blacks, temperature,
                         tint, vibrance, saturation, texture, clarity, dehaze}: same ranges as the
                         global sliders (exposure in EV), clamped; missing ones are 0

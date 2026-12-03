@@ -443,6 +443,61 @@ enum SelfTest {
             check("shrink pulls the edge in", sample(mi, 67.0 / 600, 0.5).g < 0.2, "\(sample(mi, 67.0 / 600, 0.5))")
         }
 
+        // Teeth: a synthetic mouth (installed in place of Vision) on a face-colored photo, with
+        // yellow teeth and a red lip corner inside the opening.
+        let teethURL = dir.appendingPathComponent("fake-teeth.jpg")
+        let teethBase: CIImage = {
+            let ctx = CGContext(data: nil, width: 1500, height: 1000, bitsPerComponent: 8, bytesPerRow: 0, space: Render.sRGB,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            func fill(_ r: Double, _ g: Double, _ b: Double, _ rect: CGRect) {   // rect: top-left fractions
+                ctx.setFillColor(CGColor(srgbRed: r, green: g, blue: b, alpha: 1))
+                ctx.fill(CGRect(x: rect.minX * 1500, y: (1 - rect.maxY) * 1000, width: rect.width * 1500, height: rect.height * 1000))
+            }
+            fill(0.85, 0.65, 0.53, CGRect(x: 0, y: 0, width: 1, height: 1))          // skin
+            fill(0.87, 0.78, 0.59, CGRect(x: 0.42, y: 0.51, width: 0.16, height: 0.035))  // teeth, mouth 1
+            fill(0.70, 0.30, 0.30, CGRect(x: 0.39, y: 0.51, width: 0.025, height: 0.035)) // lip corner
+            fill(0.87, 0.78, 0.59, CGRect(x: 0.82, y: 0.51, width: 0.08, height: 0.035))  // teeth, mouth 2
+            return CIImage(cgImage: ctx.makeImage()!)
+        }()
+        func mouth(_ x0: Double, _ x1: Double) -> TeethDetector.Mouth {
+            .init(outline: [CGPoint(x: x0, y: 0.5), CGPoint(x: x1, y: 0.5), CGPoint(x: x1, y: 0.56), CGPoint(x: x0, y: 0.56)],
+                  face: CGRect(x: x0 - 0.1, y: 0.25, width: x1 - x0 + 0.2, height: 0.4))
+        }
+        TeethDetector.shared.install([mouth(0.4, 0.6), mouth(0.81, 0.91)], for: teethURL)
+        var teeth = Mask(name: "Teeth", kind: .teeth)
+        if let mi = MaskRenderer.image(for: teeth, size: size, url: teethURL, base: teethBase, canDetect: false) {
+            check("teeth mask covers the teeth", sample(mi, 0.5, 0.527).g > 0.8 && sample(mi, 0.86, 0.527).g > 0.7,
+                  "\(sample(mi, 0.5, 0.527)) \(sample(mi, 0.86, 0.527))")
+            check("teeth mask leaves out red lips", sample(mi, 0.4, 0.527).g < 0.15, "\(sample(mi, 0.4, 0.527))")
+            check("teeth mask stays in the mouth", sample(mi, 0.5, 0.3).g < 0.02 && sample(mi, 0.5, 0.7).g < 0.02, "")
+        } else {
+            check("teeth mask renders", false, "nil")
+        }
+        teeth.subjects = [2]
+        if let mi = MaskRenderer.image(for: teeth, size: size, url: teethURL, base: teethBase, canDetect: false) {
+            check("teeth mask picks faces", sample(mi, 0.5, 0.527).g < 0.02 && sample(mi, 0.86, 0.527).g > 0.7, "")
+        }
+        check("click finds the right face", TeethDetector.shared.mouth(at: NormPoint(x: 0.86, y: 0.4), url: teethURL) == 2
+              && TeethDetector.shared.mouth(at: NormPoint(x: 0.5, y: 0.4), url: teethURL) == 1
+              && TeethDetector.shared.mouth(at: NormPoint(x: 0.5, y: 0.9), url: teethURL) == nil, "")
+        teeth.whiten = 50
+        check("whiten sets saturation and exposure", teeth.local.saturation == -30 && teeth.local.exposure == 0.15 && teeth.whiten == 50,
+              "\(teeth.local.saturation) \(teeth.local.exposure)")
+        var withTeeth = Adjustments(); withTeeth.masks = [teeth]
+        check("presets pick all faces again", withTeeth.presetLook(includeMasks: true).masks.first?.subjects == nil, "")
+        check("an inner-lip outline's area", abs(TeethDetector.polygonArea(mouth(0.4, 0.6).outline) - 0.012) < 1e-9, "")
+        if let cg = Render.background.createCGImage(teethBase, from: teethBase.extent) {
+            let teethSrc = ImageSource(image: cg, url: teethURL)
+            teeth.subjects = nil
+            teeth.whiten = 100
+            var w = Adjustments(); w.masks = [teeth]
+            let before = sample(teethSrc.developed(Adjustments()), 0.5, 0.527), after = sample(teethSrc.developed(w), 0.5, 0.527)
+            let skinBefore = sample(teethSrc.developed(Adjustments()), 0.2, 0.2), skinAfter = sample(teethSrc.developed(w), 0.2, 0.2)
+            check("whiten takes the yellow out", (after.r - after.b) < (before.r - before.b) * 0.6 && after.luma > before.luma,
+                  "\(before) -> \(after)")
+            check("whiten leaves the skin alone", abs(skinAfter.luma - skinBefore.luma) < 0.01 && abs(skinAfter.r - skinBefore.r) < 0.01, "")
+        }
+
         // Real Vision run on an off-center subject: the mask must land on it.
         let visionURL = dir.appendingPathComponent("vision-subject.jpg")
         if let ctx = CGContext(data: nil, width: 1500, height: 1000, bitsPerComponent: 8, bytesPerRow: 0, space: Render.sRGB,

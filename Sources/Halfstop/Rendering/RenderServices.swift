@@ -82,8 +82,8 @@ final class ThumbnailService: @unchecked Sendable {
         if adjustments.isDefault { return base }
         let k = key(url, adjustments)
         if let hit = editedCache.object(forKey: k) { return hit }
-        // Subject masks can't be detected on a thumbnail, so those renders aren't final: keep them in memory only.
-        let diskKey = adjustments.masks.contains { $0.kind == .subject } ? nil : disk.key(url: url, adjustments: adjustments)
+        // Subject and teeth masks can't be detected on a thumbnail, so those renders aren't final: keep them in memory only.
+        let diskKey = adjustments.masks.contains { $0.kind.picksDetections } ? nil : disk.key(url: url, adjustments: adjustments)
         if let dk = diskKey, let hit = disk.load(dk) {
             editedCache.setObject(hit, forKey: k, cost: Self.cost(hit))
             return hit

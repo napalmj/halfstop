@@ -93,6 +93,7 @@ enum MaskFile {
         case .radial: shape = "center \(f(m.center.x)),\(f(m.center.y)) radius \(f(m.radiusX))×\(f(m.radiusY)) feather \(f(m.feather))"
         case .linear: shape = "from \(f(m.start.x)),\(f(m.start.y)) to \(f(m.end.x)),\(f(m.end.y))"
         case .subject: shape = m.subjects.map { "subjects \($0.map(String.init).joined(separator: ","))" } ?? "all subjects"
+        case .teeth: shape = m.subjects.map { "faces \($0.map(String.init).joined(separator: ","))" } ?? "all faces"
         case .sky, .brush: shape = ""
         }
         if !m.shapes.isEmpty { shape += " +\(m.shapes.count) shape\(m.shapes.count == 1 ? "" : "s")" }

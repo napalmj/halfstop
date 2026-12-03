@@ -17,6 +17,11 @@ All notable changes to Halfstop are listed here. The format follows
   drags low-key, high-key or night photos toward middle gray.
 
 ### Added
+- Whiten teeth: when a photo has an open-mouthed face, the Quick panel shows a Portrait section with
+  one slider that takes the yellow out of the teeth and lifts them a little, plus Show mask. It drives
+  a new automatic Teeth mask (Apple Vision face landmarks, narrowed to bright, not-red pixels so lips,
+  gums and tongue stay out), which Detailed shows with Whiten, softness and a face picker. Also in
+  `halfstop masks` as `"kind": "teeth"`.
 - Themes: one-click looks that read each photo before editing it (where the light comes from, the
   faces, how bright the scene is) and place their own glow and shade to suit it. Cinematic, Golden
   hour, Vintage, Film, Moody, Bright and airy, and Black and white, each with an Amount slider. They

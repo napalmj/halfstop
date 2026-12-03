@@ -36,10 +36,10 @@ touches a photo file's name is the optional rename on import, which is off by de
   and edit photos from Terminal, so an AI agent with a shell, such as Claude Code, can edit with you.
   Every change is an undoable step, and the open app shows it right away. See
   [Editing from the command line](docs/USER-GUIDE.md#editing-from-the-command-line--with-an-ai-agent).
-- **Masks.** Brush, linear, radial, subject (Apple Vision) and sky masks, each with its own sliders.
+- **Masks.** Brush, linear, radial, subject (Apple Vision), sky and teeth masks, each with its own sliders.
   Combine several gradients (add, subtract, intersect), pick individual subjects, grow, shrink and
   soften automatic masks, refine any mask with brush strokes, and limit it to a brightness range or a
-  picked color.
+  picked color. **Whiten teeth** in the Quick panel takes the yellow out of smiles with one slider.
 - **Crop and straighten** with aspect presets.
 - **Edit history.** Every edit is a named step you can return to, plus named snapshots. Saved per photo.
 - **Presets, copy/paste settings, undo/redo.**
