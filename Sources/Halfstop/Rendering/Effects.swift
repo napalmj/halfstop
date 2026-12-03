@@ -27,7 +27,15 @@ enum Effects {
     }
 
     /// White away from strong edges, fading to black within `reach` of one.
+    ///
+    /// Worked out on a small copy: the mask is smooth, and the wide maximum filter run on a
+    /// zoomed-in full-resolution photo took hundreds of megabytes per zoom level, never given back.
     static func awayFromEdges(_ input: CIImage, reach: CGFloat) -> CIImage {
+        let f = min(1, 12 / max(reach, 1))
+        return reduced(input, by: f) { edgeMask($0, reach: reach * f) }
+    }
+
+    private static func edgeMask(_ input: CIImage, reach: CGFloat) -> CIImage {
         let extent = input.extent
         let lum = CIVector(x: 0.2126, y: 0.7152, z: 0.0722, w: 0)
         // Edge strength measured at a scale where noise and fine texture don't count.
@@ -75,9 +83,10 @@ enum Effects {
         let own = minChannel(input)
         // Haze varies slowly, so it's estimated over an area, but never more than the pixel's own
         // darkest channel: otherwise dark edges next to bright sky would be pushed to black (halos).
-        let dark = own
-            .clampedToExtent()
-            .applyingGaussianBlur(sigma: Double(longEdge) * 0.01)
+        // The wide blur runs on a small copy (it's smooth anyway): far less memory zoomed in.
+        let sigma = longEdge * 0.01
+        let f = min(1, 8 / max(sigma, 1))
+        let dark = reduced(own, by: f) { $0.clampedToExtent().applyingGaussianBlur(sigma: Double(sigma * f)).cropped(to: $0.extent) }
             .applyingFilter("CIMinimumCompositing", parameters: [kCIInputBackgroundImageKey: own])
             .cropped(to: extent)
         // Veil t = k · dark, capped so the division below stays tame.
@@ -103,6 +112,22 @@ enum Effects {
         out = out.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1 + d * 0.2,
                                                                  kCIInputBrightnessKey: 0, kCIInputContrastKey: 1])
         return out.cropped(to: extent)
+    }
+
+    /// Runs `body` on a copy shrunk by `factor` (at most 1) and scales its result back up to
+    /// `input`'s extent. For wide, smooth results (big blurs, masks), which then cost a fraction of
+    /// the pixels and memory and look the same.
+    static func reduced(_ input: CIImage, by factor: CGFloat, _ body: (CIImage) -> CIImage) -> CIImage {
+        let extent = input.extent
+        guard factor < 0.999, !extent.isEmpty, extent.width.isFinite else { return body(input) }
+        let origin = input.transformed(by: CGAffineTransform(translationX: -extent.minX, y: -extent.minY))
+        let small = ImageSource.downscaled(origin, factor)
+        let s = small.extent
+        guard s.width > 0, s.height > 0 else { return body(input) }
+        return body(small).clampedToExtent()
+            .transformed(by: CGAffineTransform(scaleX: extent.width / s.width, y: extent.height / s.height))
+            .transformed(by: CGAffineTransform(translationX: extent.minX, y: extent.minY))
+            .cropped(to: extent)
     }
 
     /// Gray image of each pixel's smallest channel.
