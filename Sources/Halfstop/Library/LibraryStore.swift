@@ -1356,6 +1356,8 @@ final class LibraryStore {
         for p in photos { commitPending(p) }
         batchAuto = BatchAuto(label: kind.label, done: 0, total: photos.count)
         let task = Task { [weak self] () -> Int in
+            let activity = KeepWorking.begin("\(kind.label) on \(photos.count) photos")
+            defer { KeepWorking.end(activity) }
             var applied = 0
             for photo in photos {
                 guard let self, !Task.isCancelled else { break }
@@ -1445,6 +1447,8 @@ final class LibraryStore {
         for p in photos { commitPending(p) }
         batchAuto = BatchAuto(label: theme.map { "Theme: \($0.name)" } ?? "Remove theme", done: 0, total: photos.count)
         let task = Task { [weak self] () -> Int in
+            let activity = KeepWorking.begin("Theme on \(photos.count) photos")
+            defer { KeepWorking.end(activity) }
             var applied = 0
             for photo in photos {
                 guard let self, !Task.isCancelled else { break }

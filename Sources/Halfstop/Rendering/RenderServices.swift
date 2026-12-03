@@ -297,6 +297,24 @@ enum ClippingOverlay {
     }
 }
 
+// MARK: - Long-running work
+
+/// Tells macOS a long job the person started is running, so it isn't paused behind their back.
+///
+/// Without this, once the window is hidden or the display sleeps, App Nap drops the app to the
+/// lowest CPU priority and throttles its disk: an overnight export sat napped from 30 minutes in
+/// until the screen woke 6½ hours later, barely moving. `.userInitiated` keeps App Nap off and
+/// stops idle system sleep for as long as the job runs; the display can still sleep.
+enum KeepWorking {
+    static func begin(_ reason: String) -> NSObjectProtocol {
+        ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: reason)
+    }
+
+    static func end(_ activity: NSObjectProtocol) {
+        ProcessInfo.processInfo.endActivity(activity)
+    }
+}
+
 // MARK: - Export
 
 enum ExportFormat: String, CaseIterable, Identifiable, Codable {
@@ -436,6 +454,8 @@ enum Exporter {
     /// Stops starting new ones when the task is cancelled. Results are in `jobs` order.
     static func exportAll(_ jobs: [(url: URL, adjustments: Adjustments)], settings: ExportSettings, to folder: URL,
                           concurrency: Int, progress: @escaping @Sendable (Int) async -> Void) async -> [(url: URL, result: Result<URL, Error>)] {
+        let activity = KeepWorking.begin("Exporting \(jobs.count) photos")
+        defer { KeepWorking.end(activity) }
         var results = [(url: URL, result: Result<URL, Error>)?](repeating: nil, count: jobs.count)
         await withTaskGroup(of: (Int, Result<URL, Error>).self) { group in
             var next = 0, finished = 0

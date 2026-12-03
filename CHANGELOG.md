@@ -5,6 +5,12 @@ All notable changes to Halfstop are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- A long export no longer stalls when you walk away. Once the window was hidden or the display
+  slept, macOS put Halfstop into App Nap and an overnight export barely moved for hours. Exports,
+  batch Auto and batch themes now tell macOS they're running, which keeps App Nap off and the Mac
+  from idle-sleeping until they finish (the display can still sleep).
+
 ### Changed
 - Renamed the app from Pixon to Halfstop. On first launch, the library, presets, settings and
   thumbnail cache move to the new name, and each photo folder's hidden `.pixon` sidecar folder is
